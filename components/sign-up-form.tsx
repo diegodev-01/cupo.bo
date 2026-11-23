@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
+import { FcGoogle } from "react-icons/fc";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -135,6 +136,7 @@ export function SignUpForm({
               disabled={isLoading}
               onClick={handleGoogleSignUp}
             >
+              <FcGoogle className="size-5" />
               Continue with Google
             </Button>
             <div className="mt-4 text-center text-sm">
