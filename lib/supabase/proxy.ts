@@ -52,19 +52,28 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.pathname.startsWith("/register") ||
     request.nextUrl.pathname.startsWith("/auth");
 
-  if (!user && !isAuthRoute) {
+  // Invite pages are public: they preview the group and send guests to login on join.
+  const isPublicRoute = request.nextUrl.pathname.startsWith("/join/");
+
+  if (!user && !isAuthRoute && !isPublicRoute) {
     const url = request.nextUrl.clone();
+    const original = request.nextUrl.pathname + request.nextUrl.search;
     url.pathname = "/auth/login";
+    url.search = "";
+    if (original !== "/") url.searchParams.set("next", original);
     return NextResponse.redirect(url);
   }
 
   if (
     user &&
     isAuthRoute &&
-    !request.nextUrl.pathname.startsWith("/auth/callback")
+    !request.nextUrl.pathname.startsWith("/auth/callback") &&
+    !request.nextUrl.pathname.startsWith("/auth/confirm") &&
+    !request.nextUrl.pathname.startsWith("/auth/update-password")
   ) {
     const url = request.nextUrl.clone();
-    url.pathname = "/"; // o "/dashboard"
+    url.pathname = "/dashboard";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 
