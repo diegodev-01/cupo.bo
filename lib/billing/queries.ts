@@ -1,0 +1,541 @@
+import "server-only";
+import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
+import type { createClient } from "@/lib/supabase/server";
+import { signUrls } from "@/lib/storage";
+import { currentPeriodStart } from "@/lib/billing/format";
+import type {
+  CredentialsData,
+  HistoryRow,
+  ManagedService,
+  PaymentStatus,
+  QueueItem,
+} from "@/lib/billing/types";
+
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+
+const QR_BUCKET = "service-qrs";
+const RECEIPT_BUCKET = "payment-receipts";
+// Safety cap for the history query; the table collapses long lists anyway.
+const HISTORY_LIMIT = 1000;
+
+type Embed<T> = T | T[] | null | undefined;
+function one<T>(value: Embed<T>): T | null {
+  return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
+}
+
+type DbError = { code?: string; message?: string };
+export class DataLoadError extends Error {}
+
+function check(scope: string, error: DbError | null) {
+  if (!error) return;
+  console.error(`group page: ${scope} failed`, {
+    code: error.code,
+    message: error.message,
+  });
+  throw new DataLoadError(scope);
+}
+
+type CredentialsRow = {
+  account_email: string | null;
+  account_password: string | null;
+  invite_link: string | null;
+  extra_instructions: string | null;
+};
+
+function toCredentials(row: CredentialsRow | null): CredentialsData | null {
+  if (!row) return null;
+  return {
+    accountEmail: row.account_email,
+    accountPassword: row.account_password,
+    inviteLink: row.invite_link,
+    extraInstructions: row.extra_instructions,
+  };
+}
+
+const CREDENTIAL_COLUMNS =
+  "service_credentials(account_email, account_password, invite_link, extra_instructions)";
+
+type SeatRow = { service_id: string; active_seats: number };
+
+async function loadSeatCounts(supabase: Supabase, groupId: string) {
+  const { data, error } = await supabase.rpc("get_service_seat_counts", {
+    p_group_id: groupId,
+  });
+  check("seat counts", error);
+  return new Map(
+    ((data ?? []) as SeatRow[]).map((r) => [r.service_id, Number(r.active_seats)]),
+  );
+}
+
+type RecordRow = {
+  id: string;
+  period_start: string;
+  due_date: string;
+  amount_usd: number | string;
+  exchange_rate_applied: number | string;
+  amount_bob: number | string;
+  status: PaymentStatus;
+  receipt_path: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+  needs_reminder: boolean;
+  last_reminded_at: string | null;
+  service_subscriptions: Embed<{
+    user_id: string;
+    status: "ACTIVE" | "CANCELLED";
+    service_id: string;
+    profiles: Embed<{ full_name: string | null; whatsapp_phone: string | null }>;
+    group_services: Embed<{
+      id: string;
+      name: string;
+      billing_day: number;
+      group_id: string;
+    }>;
+  }>;
+};
+
+const RECORD_COLUMNS =
+  "id, period_start, due_date, amount_usd, exchange_rate_applied, amount_bob, status, receipt_path, submitted_at, reviewed_at, rejection_reason, needs_reminder, last_reminded_at, " +
+  "service_subscriptions!inner(user_id, status, service_id, profiles(full_name, whatsapp_phone), group_services!inner(id, name, billing_day, group_id))";
+
+type FlatRecord = {
+  row: RecordRow;
+  userId: string;
+  subStatus: "ACTIVE" | "CANCELLED";
+  serviceId: string;
+  serviceName: string;
+  billingDay: number;
+  memberName: string;
+  memberPhone: string | null;
+};
+
+function flatten(rows: RecordRow[]): FlatRecord[] {
+  const out: FlatRecord[] = [];
+  for (const row of rows) {
+    const sub = one(row.service_subscriptions);
+    const service = one(sub?.group_services);
+    if (!sub || !service) continue;
+    const profile = one(sub.profiles);
+    out.push({
+      row,
+      userId: sub.user_id,
+      subStatus: sub.status,
+      serviceId: service.id,
+      serviceName: service.name,
+      billingDay: service.billing_day,
+      memberName: profile?.full_name?.trim() || "Miembro sin nombre",
+      memberPhone: profile?.whatsapp_phone ?? null,
+    });
+  }
+  return out;
+}
+
+async function loadGroupRecords(
+  supabase: Supabase,
+  groupId: string,
+  userId?: string,
+) {
+  let query = supabase
+    .from("payment_records")
+    .select(RECORD_COLUMNS)
+    .eq("service_subscriptions.group_services.group_id", groupId);
+  if (userId) query = query.eq("service_subscriptions.user_id", userId);
+  const { data, error } = await query
+    .order("period_start", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(HISTORY_LIMIT)
+    .returns<RecordRow[]>();
+  check("payment records", error);
+  return flatten(data ?? []);
+}
+
+function toHistoryRow(r: FlatRecord): HistoryRow {
+  return {
+    id: r.row.id,
+    periodStart: r.row.period_start,
+    dueDate: r.row.due_date,
+    serviceId: r.serviceId,
+    serviceName: r.serviceName,
+    memberId: r.userId,
+    memberName: r.memberName,
+    amountUsd: Number(r.row.amount_usd),
+    amountBob: Number(r.row.amount_bob),
+    rate: Number(r.row.exchange_rate_applied),
+    status: r.row.status,
+    submittedAt: r.row.submitted_at,
+    reviewedAt: r.row.reviewed_at,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Leader
+// ---------------------------------------------------------------------------
+
+export type ServiceCollection = {
+  serviceId: string;
+  serviceName: string;
+  isActive: boolean;
+  periodStart: string;
+  expectedUsd: number;
+  expectedBob: number;
+  collectedUsd: number;
+  collectedBob: number;
+  collectedCount: number;
+  reviewUsd: number;
+  reviewBob: number;
+  reviewCount: number;
+  unpaidUsd: number;
+  unpaidBob: number;
+  unpaidCount: number;
+  expectedCount: number;
+};
+
+type ServiceRow = {
+  id: string;
+  name: string;
+  price_per_seat_usd: number | string;
+  max_seats: number;
+  billing_day: number;
+  is_active: boolean;
+  qr_image_path: string | null;
+  service_credentials: Embed<CredentialsRow>;
+};
+
+/**
+ * Collection of the current period per service, with the same counting rules as
+ * get_my_dashboard_summary(): current-period records of ACTIVE subscriptions, plus APPROVED
+ * ones of cancelled subscriptions (that money was collected).
+ */
+function summarize(
+  services: ServiceRow[],
+  records: FlatRecord[],
+  today: string,
+): ServiceCollection[] {
+  const out: ServiceCollection[] = [];
+  for (const s of services) {
+    const periodStart = currentPeriodStart(s.billing_day, today);
+    const c: ServiceCollection = {
+      serviceId: s.id,
+      serviceName: s.name,
+      isActive: s.is_active,
+      periodStart,
+      expectedUsd: 0,
+      expectedBob: 0,
+      expectedCount: 0,
+      collectedUsd: 0,
+      collectedBob: 0,
+      collectedCount: 0,
+      reviewUsd: 0,
+      reviewBob: 0,
+      reviewCount: 0,
+      unpaidUsd: 0,
+      unpaidBob: 0,
+      unpaidCount: 0,
+    };
+    for (const r of records) {
+      if (r.serviceId !== s.id || r.row.period_start !== periodStart) continue;
+      if (r.subStatus !== "ACTIVE" && r.row.status !== "APPROVED") continue;
+      const usd = Number(r.row.amount_usd);
+      const bob = Number(r.row.amount_bob);
+      c.expectedUsd += usd;
+      c.expectedBob += bob;
+      c.expectedCount += 1;
+      if (r.row.status === "APPROVED") {
+        c.collectedUsd += usd;
+        c.collectedBob += bob;
+        c.collectedCount += 1;
+      } else if (r.row.status === "UNDER_REVIEW") {
+        c.reviewUsd += usd;
+        c.reviewBob += bob;
+        c.reviewCount += 1;
+      } else {
+        c.unpaidUsd += usd;
+        c.unpaidBob += bob;
+        c.unpaidCount += 1;
+      }
+    }
+    // A deactivated service with nothing to show for this period adds only noise.
+    if (s.is_active || c.expectedCount > 0) out.push(c);
+  }
+  return out;
+}
+
+function buildQueue(records: FlatRecord[], receiptUrls: Map<string, string>) {
+  const toItem = (r: FlatRecord): QueueItem => ({
+    id: r.row.id,
+    status: r.row.status,
+    memberName: r.memberName,
+    memberPhone: r.memberPhone,
+    serviceName: r.serviceName,
+    periodStart: r.row.period_start,
+    dueDate: r.row.due_date,
+    amountUsd: Number(r.row.amount_usd),
+    amountBob: Number(r.row.amount_bob),
+    submittedAt: r.row.submitted_at,
+    lastRemindedAt: r.row.last_reminded_at,
+    needsReminder: r.row.needs_reminder,
+    receiptUrl: r.row.receipt_path
+      ? (receiptUrls.get(r.row.receipt_path) ?? null)
+      : null,
+    rejectionReason: r.row.rejection_reason,
+  });
+
+  const review = records
+    .filter((r) => r.row.status === "UNDER_REVIEW")
+    .sort((a, b) =>
+      (a.row.submitted_at ?? "").localeCompare(b.row.submitted_at ?? ""),
+    );
+  const unpaid = records
+    .filter(
+      (r) =>
+        r.subStatus === "ACTIVE" &&
+        (r.row.status === "PENDING" || r.row.status === "REJECTED"),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.row.needs_reminder) - Number(a.row.needs_reminder) ||
+        a.row.due_date.localeCompare(b.row.due_date),
+    );
+  return [...review, ...unpaid].map(toItem);
+}
+
+export async function loadLeaderData(
+  supabase: Supabase,
+  groupId: string,
+  today: string,
+) {
+  const [servicesRes, seats, records] = await Promise.all([
+    supabase
+      .from("group_services")
+      .select(
+        `id, name, price_per_seat_usd, max_seats, billing_day, is_active, qr_image_path, ${CREDENTIAL_COLUMNS}`,
+      )
+      .eq("group_id", groupId)
+      .order("created_at", { ascending: true })
+      .returns<ServiceRow[]>(),
+    loadSeatCounts(supabase, groupId),
+    loadGroupRecords(supabase, groupId),
+  ]);
+  check("services", servicesRes.error);
+  const serviceRows = servicesRes.data ?? [];
+
+  const queueRecords = records.filter(
+    (r) =>
+      r.row.status === "UNDER_REVIEW" ||
+      (r.subStatus === "ACTIVE" &&
+        (r.row.status === "PENDING" || r.row.status === "REJECTED")),
+  );
+  const [qrUrls, receiptUrls] = await Promise.all([
+    signUrls(supabase, QR_BUCKET, serviceRows.map((s) => s.qr_image_path)),
+    signUrls(
+      supabase,
+      RECEIPT_BUCKET,
+      queueRecords.map((r) => r.row.receipt_path),
+    ),
+  ]);
+
+  const services: ManagedService[] = serviceRows.map((s) => {
+    const creds = toCredentials(one(s.service_credentials));
+    return {
+      id: s.id,
+      name: s.name,
+      priceUsd: Number(s.price_per_seat_usd),
+      maxSeats: s.max_seats,
+      seatsUsed: seats.get(s.id) ?? 0,
+      billingDay: s.billing_day,
+      isActive: s.is_active,
+      hasQr: !!s.qr_image_path,
+      qrUrl: s.qr_image_path ? (qrUrls.get(s.qr_image_path) ?? null) : null,
+      credentials: creds ?? {
+        accountEmail: null,
+        accountPassword: null,
+        inviteLink: null,
+        extraInstructions: null,
+      },
+    };
+  });
+
+  return {
+    services,
+    collections: summarize(serviceRows, records, today),
+    queue: buildQueue(queueRecords, receiptUrls),
+    history: records.map(toHistoryRow),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Member
+// ---------------------------------------------------------------------------
+
+export type CatalogService = {
+  id: string;
+  name: string;
+  priceUsd: number;
+  approxBob: number;
+  billingDay: number;
+  seatsUsed: number;
+  maxSeats: number;
+  subscriptionId: string | null;
+};
+
+export type MemberRecord = {
+  id: string;
+  status: PaymentStatus;
+  periodStart: string;
+  dueDate: string;
+  amountUsd: number;
+  amountBob: number;
+  rate: number;
+  rejectionReason: string | null;
+  receiptUrl: string | null;
+  overdue: boolean;
+  /** True when the record belongs to the current billing period of its service. */
+  isCurrentPeriod: boolean;
+};
+
+export type MemberSubscription = {
+  subscriptionId: string;
+  serviceId: string;
+  serviceName: string;
+  billingDay: number;
+  qrUrl: string | null;
+  qrDownloadUrl: string | null;
+  record: MemberRecord | null;
+  credentials: CredentialsData | null;
+};
+
+type CatalogRow = {
+  id: string;
+  name: string;
+  price_per_seat_usd: number | string;
+  max_seats: number;
+  billing_day: number;
+};
+
+type SubscriptionRow = {
+  id: string;
+  service_id: string;
+  group_services: Embed<{
+    id: string;
+    name: string;
+    billing_day: number;
+    qr_image_path: string | null;
+    service_credentials: Embed<CredentialsRow>;
+  }>;
+};
+
+export async function loadMemberData(
+  supabase: Supabase,
+  userId: string,
+  groupId: string,
+  today: string,
+) {
+  const [catalogRes, seats, subsRes, records, fx] = await Promise.all([
+    supabase
+      .from("group_services")
+      .select("id, name, price_per_seat_usd, max_seats, billing_day")
+      .eq("group_id", groupId)
+      .eq("is_active", true)
+      .order("created_at", { ascending: true })
+      .returns<CatalogRow[]>(),
+    loadSeatCounts(supabase, groupId),
+    supabase
+      .from("service_subscriptions")
+      .select(
+        `id, service_id, group_services!inner(id, name, billing_day, qr_image_path, ${CREDENTIAL_COLUMNS})`,
+      )
+      .eq("user_id", userId)
+      .eq("status", "ACTIVE")
+      .eq("group_services.group_id", groupId)
+      .order("joined_at", { ascending: true })
+      .returns<SubscriptionRow[]>(),
+    loadGroupRecords(supabase, groupId, userId),
+    getTodayExchangeRate(),
+  ]);
+  check("catalog", catalogRes.error);
+  check("subscriptions", subsRes.error);
+
+  const subs = (subsRes.data ?? []).flatMap((s) => {
+    const service = one(s.group_services);
+    return service ? [{ id: s.id, service }] : [];
+  });
+
+  // Current-period record of each subscription, else the most recent one.
+  const recordFor = (subscriptionServiceId: string, billingDay: number) => {
+    const periodStart = currentPeriodStart(billingDay, today);
+    const own = records.filter(
+      (r) => r.serviceId === subscriptionServiceId && r.subStatus === "ACTIVE",
+    );
+    return own.find((r) => r.row.period_start === periodStart) ?? own[0] ?? null;
+  };
+  const chosen = new Map(
+    subs.map((s) => [s.id, recordFor(s.service.id, s.service.billing_day)]),
+  );
+
+  const qrPaths = subs.map((s) => s.service.qr_image_path);
+  const receiptPaths = [...chosen.values()]
+    .filter((r) => r?.row.receipt_path && r.row.status !== "APPROVED")
+    .map((r) => r!.row.receipt_path);
+  const [qrUrls, qrDownloads, receiptUrls] = await Promise.all([
+    signUrls(supabase, QR_BUCKET, qrPaths),
+    signUrls(supabase, QR_BUCKET, qrPaths, { download: true }),
+    signUrls(supabase, RECEIPT_BUCKET, receiptPaths),
+  ]);
+
+  const subscriptionByService = new Map(subs.map((s) => [s.service.id, s.id]));
+  const catalog: CatalogService[] = (catalogRes.data ?? []).map((s) => {
+    const priceUsd = Number(s.price_per_seat_usd);
+    return {
+      id: s.id,
+      name: s.name,
+      priceUsd,
+      approxBob: priceUsd * fx.rate,
+      billingDay: s.billing_day,
+      seatsUsed: seats.get(s.id) ?? 0,
+      maxSeats: s.max_seats,
+      subscriptionId: subscriptionByService.get(s.id) ?? null,
+    };
+  });
+
+  const subscriptions: MemberSubscription[] = subs.map((s) => {
+    const r = chosen.get(s.id) ?? null;
+    const path = s.service.qr_image_path;
+    const periodStart = currentPeriodStart(s.service.billing_day, today);
+    return {
+      subscriptionId: s.id,
+      serviceId: s.service.id,
+      serviceName: s.service.name,
+      billingDay: s.service.billing_day,
+      qrUrl: path ? (qrUrls.get(path) ?? null) : null,
+      qrDownloadUrl: path ? (qrDownloads.get(path) ?? null) : null,
+      credentials: toCredentials(one(s.service.service_credentials)),
+      record: r
+        ? {
+            id: r.row.id,
+            status: r.row.status,
+            periodStart: r.row.period_start,
+            dueDate: r.row.due_date,
+            amountUsd: Number(r.row.amount_usd),
+            amountBob: Number(r.row.amount_bob),
+            rate: Number(r.row.exchange_rate_applied),
+            rejectionReason: r.row.rejection_reason,
+            receiptUrl: r.row.receipt_path
+              ? (receiptUrls.get(r.row.receipt_path) ?? null)
+              : null,
+            overdue:
+              (r.row.status === "PENDING" || r.row.status === "REJECTED") &&
+              r.row.due_date < today,
+            isCurrentPeriod: r.row.period_start === periodStart,
+          }
+        : null,
+    };
+  });
+
+  return {
+    catalog,
+    subscriptions,
+    history: records.map(toHistoryRow),
+    rate: fx,
+  };
+}

@@ -1,0 +1,105 @@
+import { FocusRefresh } from "@/components/FocusRefresh";
+import { PaymentHistoryTable } from "@/components/PaymentHistoryTable";
+import { ServiceCatalog } from "@/components/ServiceCatalog";
+import { SubscriptionPaymentCard } from "@/components/SubscriptionPaymentCard";
+import { Badge } from "@/components/ui/badge";
+import { DataLoadError, loadMemberData } from "@/lib/billing/queries";
+import { formatRateDate } from "@/lib/fx/format";
+import { getLaPazDate } from "@/lib/fx/exchange-rate";
+import { createClient } from "@/lib/supabase/server";
+
+function Section({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby={id}>
+      <div>
+        <h2 id={id} className="text-xl font-semibold">
+          {title}
+        </h2>
+        {description && (
+          <p className="text-sm text-muted-foreground">{description}</p>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export async function MemberGroupDashboard({
+  groupId,
+  groupName,
+  userId,
+}: {
+  groupId: string;
+  groupName: string;
+  userId: string;
+}) {
+  const supabase = await createClient();
+  // Request-time work starts after the cookies are read, so "today" is safe to compute.
+  const today = getLaPazDate();
+
+  let data: Awaited<ReturnType<typeof loadMemberData>>;
+  try {
+    data = await loadMemberData(supabase, userId, groupId, today);
+  } catch (error) {
+    if (!(error instanceof DataLoadError)) throw error;
+    return (
+      <p role="alert" className="text-sm text-red-500">
+        No se pudo cargar el grupo. Inténtalo de nuevo.
+      </p>
+    );
+  }
+
+  const rateDate = formatRateDate(data.rate.effectiveDate ?? data.rate.rateDate);
+
+  return (
+    <div className="flex flex-col gap-10">
+      <FocusRefresh />
+
+      <header className="flex flex-wrap items-center gap-3">
+        <h1 className="break-words text-2xl font-bold">{groupName}</h1>
+        <Badge variant="secondary">Miembro</Badge>
+      </header>
+
+      <Section
+        id="catalog"
+        title="Servicios disponibles"
+        description={`Los montos en Bs. son aproximados (1 USD = Bs. ${data.rate.rate.toFixed(2)}${
+          rateDate ? `, ${data.rate.isFallback ? "referencial, " : ""}${rateDate}` : ""
+        }). Tu cobro fija el tipo de cambio del día en que se genera.`}
+      >
+        <ServiceCatalog services={data.catalog} />
+      </Section>
+
+      <Section id="subscriptions" title="Mis suscripciones">
+        {data.subscriptions.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Aún no estás suscrito a ningún servicio. Únete a uno de los
+            disponibles para ver tu cobro y las credenciales.
+          </p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {data.subscriptions.map((sub) => (
+              <li key={sub.subscriptionId}>
+                <SubscriptionPaymentCard sub={sub} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section id="history" title="Mi historial de pagos">
+        <PaymentHistoryTable rows={data.history} idPrefix="member-history" />
+      </Section>
+    </div>
+  );
+}
