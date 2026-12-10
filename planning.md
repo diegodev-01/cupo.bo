@@ -58,11 +58,11 @@ Code audit on the `dev` branch.
 | Authentication routes | ✅ | `/auth/callback` (protects against open redirect), `/auth/confirm`, forgot-password, update-password and logout. |
 | `proxy.ts` and `updateSession()` | ✅ | Refreshes the session with `getClaims()`. Public: `/auth/*` and `/join/[inviteCode]`. |
 | `client.ts` and `server.ts` clients | ✅ | Browser singleton and async per-request factory. |
-| Groups (Phase 2) | ⚠️ | `createGroupAction`, `joinGroupAction` (upsert on `group_id,user_id` with `ignoreDuplicates`), `/dashboard`, `/dashboard/groups/[groupId]`, `/join/[inviteCode]`, `CreateGroupForm`, `CopyInviteLink`, `lib/groups.ts`. |
-| `get_group_by_invite` RPC | ⚠️ | Returns `id`, `name`, `owner_name`, `member_count`. It exists in the repo migration, pending reconciliation with the remote. |
-| Services with QR (Phase 2) | ⚠️ | `createServiceAction` uploads the QR to `service-qrs` at `{user_id}/{groupId}-{uuid}.{ext}` (png, jpeg, webp, 5 MB maximum), uses 1 h signed URLs and stores the credentials. `CreateServiceForm`. |
-| Exchange rate (read) | ⚠️ | `lib/exchange-rate.ts` reads the latest USD→BOB rate from the database. Nothing writes it yet. |
-| Versioned migrations | ⚠️ | `supabase/migrations/20261123000000_phase2_groups_services.sql` exists (commit `6719bdd`), but it is a draft built on assumptions and differs from the target schema (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)). There is no `supabase/config.toml`. `supabase/.temp/` is tracked in git. |
+| Groups (Phase 2) | ✅ | `createGroupAction` (validated name, trigger adds the `LEADER`), `joinGroupAction` (calls the `join_group_by_invite` RPC), `/dashboard` (groups sorted by name with role badges), `/dashboard/groups/[groupId]`, `/join/[inviteCode]` (invite preview, sign-in/sign-up links that keep `next`), `CreateGroupForm`, `CopyInviteLink`, `lib/groups.ts`, `lib/validation.ts`. |
+| `get_group_by_invite` and `join_group_by_invite` RPCs | ✅ | `get_group_by_invite` returns only `id`, `name`, `owner_name`, `member_count` (anon and authenticated). `join_group_by_invite` always inserts `MEMBER` and never downgrades an existing role (authenticated). Both are in `20261124000000_phase2_rls_hardening.sql`, which is not yet applied to the remote project. |
+| Services with QR (Phase 2) | ✅ | `createServiceAction` validates the fields, checks the QR size and magic bytes (png, jpeg, webp, 5 MB maximum), uploads it to `service-qrs` at `{group_id}/{uuid}.{ext}`, then calls the `create_group_service` RPC (service and credentials in one transaction) and deletes the upload if the RPC fails. The group page shows the services with 1 h signed QR URLs. `CreateServiceForm`. |
+| Exchange rate (read) | ⚠️ | `lib/exchange-rate.ts` reads the latest USD→BOB rate and its `fetched_at` from the database; the group page shows both. Nothing writes it yet. |
+| Versioned migrations | ⚠️ | `supabase/migrations/20261123000000_phase2_groups_services.sql` exists (commit `6719bdd`), but it is a draft built on assumptions and differs from the target schema (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)). `20261124000000_phase2_rls_hardening.sql` fixes the group, invite, service and `service-qrs` parts (see [architecture](./docs/architecture.md#phase-2-hardening-migration)); it still has to be applied to the remote project. There is no `supabase/config.toml`. `supabase/.temp/` is tracked in git. |
 | `lib/supabase/admin.ts` | ❌ | Does not exist. |
 | Generated types (`lib/supabase/database.types.ts`) | ❌ | Do not exist. |
 | Complete `profiles` and trigger | ⚠️ | The migration creates `profiles(id, full_name)` and `handle_new_user`. `avatar_url`, `whatsapp_phone` and timestamps are missing. |
@@ -71,7 +71,7 @@ Code audit on the `dev` branch.
 | Credentials RLS by payment status | ⚠️ | The migration uses `payments` and the calendar month, not `has_approved_payment`. |
 | `vercel.json` and `/api/cron/*` routes | ❌ | Do not exist. |
 | `.env.example` | ⚠️ | Only has `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET`. `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and `FX_API_URL` are missing. |
-| Input validation (zod) | ❌ | No validation library. |
+| Input validation (zod) | ⚠️ | Phase 2 actions and forms share handwritten validators in `lib/validation.ts`. `zod` was not added. |
 | Tests | ❌ | None. |
 | Commit convention | ❌ | Current commits do not follow Conventional Commits. |
 
@@ -96,15 +96,16 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
 ### Phase 2: Groups, Invitations and Services with QR
 
-- **Status:** ⚠️ Partial.
+- **Status:** ✅ Done in the repository. Open: apply `20261124000000_phase2_rls_hardening.sql` to the remote project and test RLS and Storage with two accounts (Leader and Member).
 - **Goal:** a Leader creates a group, invites people and publishes services with their QR.
 - **Scope:** existing actions and pages, plus versioned SQL, RLS and validation.
-- **Pending deliverables:**
-  - Versioned SQL for `groups`, `group_members`, `group_services`, `service_credentials`, the `get_group_by_invite` RPC and the `service-qrs` bucket with its policies.
-  - RLS that matches the target schema (joining a group only through an RPC or Server Action).
-  - Input validation with `zod` in the Server Actions.
+- **Delivered:**
+  - Hardening migration: RLS helpers with `search_path = ''`, `shares_group_with`, stricter `profiles` and `group_members` policies, the `get_group_by_invite`, `join_group_by_invite` and `create_group_service` RPCs, `billing_day` 1..28 (`NOT VALID`), and leader-scoped `service-qrs` policies.
+  - Joining a group only through the RPC (no direct `INSERT` into `group_members`).
+  - Server-side validation in the Server Actions (handwritten, shared with the forms in `lib/validation.ts`).
+- **Left for later phases:** `payments` → `payment_records` and the `service_credentials` read policy (Phase 3), `is_active` on `group_services`, `zod`, generated types and automated RLS tests.
 - **Branches:** `feat/phase-2-groups-and-services`, or per-story sub-branches if the work is split.
-- **Stories:** US-04 ⚠️, US-05 ⚠️, US-06 ⚠️.
+- **Stories:** US-04 ✅, US-05 ✅, US-06 ✅.
 
 ### Phase 3: Flexible Subscriptions, Receipts, Leader Review and Credentials Vault
 
@@ -260,23 +261,23 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 **Technical Notes.**
 
 - Tables: `groups`, `group_members` (trigger that inserts the owner as `LEADER`).
-- Server Action: `createGroupAction` (`app/actions/groups.ts`). Add a `zod` schema.
+- Server Action: `createGroupAction` (`app/actions/groups.ts`). The name is trimmed and checked (2 to 60 characters) with `validateGroupName` from `lib/validation.ts`.
 - RLS: `INSERT` on `groups` with `owner_id = auth.uid()`. `SELECT` with `is_group_member`.
 - Pages: `/dashboard`, `components/CreateGroupForm.tsx`, `lib/groups.ts`.
 - Pending: versioned SQL that matches the target schema (`owner_id` points to `profiles`, role as the `member_role` enum).
 
 **Definition of Done.**
 
-- [ ] Versioned migration for `groups`, `group_members` and the trigger.
-- [ ] RLS tested with 2 users.
-- [ ] `zod` validation in `createGroupAction`.
+- [x] Versioned migration for `groups`, `group_members` and the trigger.
+- [ ] RLS tested with 2 users (manual test on the remote project is pending).
+- [x] Server-side validation in `createGroupAction` (handwritten, `zod` was not added).
 - [ ] Types regenerated.
-- [ ] Lint and build pass.
-- [ ] Documentation updated.
+- [x] Build passes and lint reports no new issues (`npm run lint` itself crashes on the existing ESLint config, a pre-existing problem).
+- [x] Documentation updated.
 
 **Target Branch.** `feat/phase-2-groups-and-services`.
 
-**Status.** Partial (the action and UI exist; versioned SQL matching the target schema, validation and tests are missing).
+**Status.** Done. Open items: two-user RLS test on the remote, generated types, and `owner_id` and `role` still reference `auth.users` and `text` (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)).
 
 ### US-05: Invite link and joining a group
 
@@ -296,23 +297,23 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 **Technical Notes.**
 
 - The `get_group_by_invite(p_invite_code)` RPC returns `id`, `name`, `owner_name`, `member_count`. `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` for `anon` and `authenticated`.
-- Server Action: `joinGroupAction` (upsert on `group_id,user_id` with `ignoreDuplicates`). Goal: move it to a `SECURITY DEFINER` `join_group(p_invite_code)` RPC that always inserts with `role = 'MEMBER'`, and remove the direct `INSERT` policy.
+- Server Action: `joinGroupAction` calls the `SECURITY DEFINER` `join_group_by_invite(p_invite_code)` RPC, which always inserts with `role = 'MEMBER'` (`ON CONFLICT DO NOTHING`, so an existing `LEADER` is never downgraded). The direct `INSERT` policy on `group_members` is removed.
 - `proxy.ts`: `/join/[inviteCode]` is public.
 - Screens: `app/join/[inviteCode]/page.tsx`, `components/CopyInviteLink.tsx`.
 - Risk: the `invite_code` is an access secret. Define a minimum length and regeneration.
 
 **Definition of Done.**
 
-- [ ] Versioned migration for the RPC and for joining without a direct `INSERT`.
-- [ ] RLS tested with 2 users (Member, non-Member and anonymous).
-- [ ] The redirect after login preserves `/join/[inviteCode]`.
+- [x] Versioned migration for the RPC and for joining without a direct `INSERT`.
+- [ ] RLS tested with 2 users (Member, non-Member and anonymous): manual test on the remote project is pending.
+- [x] The redirect after login preserves `/join/[inviteCode]` (login, sign-up and Google carry `next`; `/auth/callback` and `/auth/confirm` validate it with `safeNext`).
 - [ ] Types regenerated.
-- [ ] Lint and build pass.
-- [ ] Documentation updated.
+- [x] Build passes and lint reports no new issues (`npm run lint` itself crashes on the existing ESLint config, a pre-existing problem).
+- [x] Documentation updated.
 
 **Target Branch.** `feat/phase-2-groups-and-services`.
 
-**Status.** Partial.
+**Status.** Done. Open items: two-user RLS test on the remote, generated types, invite code regeneration and entropy review (risk 10).
 
 ### US-06: The Leader creates a service with price, seats, billing day and QR
 
@@ -332,24 +333,24 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 **Technical Notes.**
 
 - Tables: `group_services` (`price_per_seat_usd numeric(10,2) CHECK > 0`, `max_seats int CHECK > 0`, `billing_day smallint CHECK 1..28`, `qr_image_path`, `is_active`) and `service_credentials` (1:1).
-- Server Action: `createServiceAction` (already uploads the QR to `service-qrs` at `{user_id}/{groupId}-{uuid}.{ext}`, 1 h signed URLs). Add `zod`.
+- Server Action: `createServiceAction` validates the fields and the QR (size and magic bytes), uploads it to `service-qrs` at `{group_id}/{uuid}.{ext}`, calls the `create_group_service` RPC and removes the upload if the RPC fails. The group page uses 1 h signed URLs.
 - Private `service-qrs` bucket. Write access only for the Leader **of that group** (the current migration lets any Leader write). Read access only for group Members.
 - RLS: `INSERT`, `UPDATE` and `DELETE` on `group_services` with `is_group_leader`. CRUD on `service_credentials` only for the Leader.
 - UI: `components/CreateServiceForm.tsx`.
-- Pending: change `billing_day` from 1..31 to 1..28 and add `is_active`.
+- Done: `billing_day` is 1..28 (`NOT VALID`, so existing rows with 29..31 do not break the migration). Pending: add `is_active`.
 
 **Definition of Done.**
 
-- [ ] Versioned migration for tables, bucket and Storage policies.
-- [ ] RLS and Storage tested with 2 users (Leader and Member).
-- [ ] `zod` validation in `createServiceAction`.
+- [x] Versioned migration for tables, bucket and Storage policies.
+- [ ] RLS and Storage tested with 2 users (Leader and Member): manual test on the remote project is pending.
+- [x] Server-side validation in `createServiceAction` (handwritten, `zod` was not added).
 - [ ] Types regenerated.
-- [ ] Lint and build pass.
-- [ ] Documentation updated.
+- [x] Build passes and lint reports no new issues (`npm run lint` itself crashes on the existing ESLint config, a pre-existing problem).
+- [x] Documentation updated.
 
 **Target Branch.** `feat/phase-2-groups-and-services`.
 
-**Status.** Partial.
+**Status.** Done. Open items: two-user RLS and Storage test on the remote, generated types, `is_active`, and validating `group_services_billing_day_range` once rows with 29..31 are fixed.
 
 ---
 

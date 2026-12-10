@@ -61,7 +61,7 @@ There are three clients. Each one has its own file, key and usage restrictions.
 
 | File | Factory | Key | Where it is used | Prohibitions |
 | --- | --- | --- | --- | --- |
-| `lib/supabase/client.ts` | `createClient()` (browser singleton, `createBrowserClient`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client Components (login, sign-up and logout forms). | Do not use it on the server. Do not query sensitive data from the browser if a Server Action can handle it. |
+| `lib/supabase/client.ts` | `createClient()` (module-level browser singleton, created lazily, `createBrowserClient`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client Components (login, sign-up and logout forms). | Do not use it on the server. Do not query sensitive data from the browser if a Server Action can handle it. |
 | `lib/supabase/server.ts` | `await createClient()` (async per-request factory, uses `await cookies()`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + session cookies | Server Components, Server Actions and Route Handlers that act on behalf of the user. | Do not store it in a global variable or reuse it across requests. Create a new one on every call. |
 | `lib/supabase/admin.ts` (**pending**, Phase 1) | `getAdminClient()` (server singleton) | `SUPABASE_SERVICE_ROLE_KEY` | Only `/api/cron/*` and system tasks (inserting `exchange_rates`, creating `payment_records`). | Never import it from client code. The file must start with `import 'server-only'`. Never use it in user-triggered Server Actions. Do not persist the session (`persistSession: false`). This key **bypasses RLS**. |
 
@@ -249,12 +249,13 @@ All tables in the `public` schema have RLS enabled.
 
 ### Helper functions
 
-All three are `SECURITY DEFINER` with `set search_path = ''` (every reference is schema-qualified). They avoid infinite RLS recursion when `group_members` is queried from its own policies.
+All four are `SECURITY DEFINER` with `set search_path = ''` (every reference is schema-qualified). They avoid infinite RLS recursion when `group_members` is queried from its own policies. `EXECUTE` is revoked from `public` and `anon` and granted to `authenticated`. `is_group_member`, `is_group_leader` and `shares_group_with` exist in `20261124000000_phase2_rls_hardening.sql`; `has_approved_payment` is still pending (Phase 3).
 
 | Function | Returns `true` when |
 | --- | --- |
 | `is_group_member(group_id)` | `auth.uid()` is a Member of the group. |
 | `is_group_leader(group_id)` | `auth.uid()` is the `LEADER` of the group. |
+| `shares_group_with(user_id)` | `auth.uid()` and `user_id` are Members of at least one common group. Used by the `profiles` read policy. |
 | `has_approved_payment(service_id)` | `auth.uid()` has an `ACTIVE` subscription to the service and a `payment_records` row in `APPROVED` status for the current `period_start`. |
 
 ### Policies per table
@@ -298,7 +299,34 @@ The repository does contain one migration, `supabase/migrations/20261123000000_p
 | Credentials | Policy checks `payments.period` = first day of the month | `has_approved_payment` checks `period_start` |
 | Destructive | A `DO` block drops **all** existing policies on 7 tables before recreating them | Incremental migrations, no bulk drops |
 
+The Phase 2 differences (helper `search_path`, `profiles` read access, joining groups, the `service-qrs` bucket and `billing_day`) are addressed by the migration described in the next section. The table above still describes the original migration.
+
 In addition, `supabase/.temp/` (which includes `linked-project.json` with the project `ref` and organization) is tracked in git. These are local CLI files and should be added to `.gitignore` in Phase 1.
+
+### Phase 2 hardening migration
+
+`supabase/migrations/20261124000000_phase2_rls_hardening.sql` is a new, idempotent migration that runs in one transaction. The original Phase 2 migration is not edited because it may already be applied remotely. At the time of writing it has not been applied to the remote project.
+
+What it changes:
+
+- **Helpers.** Recreates `is_group_member` and `is_group_leader` with `search_path = ''`, adds `shares_group_with`, and sets `EXECUTE` (revoked from `public` and `anon`, granted to `authenticated`). No policy uses `is_any_leader()` any more; the function is dropped unless something else depends on it.
+- **`group_members.role`.** It stays `text`. The migration adds `CHECK (role in ('LEADER','MEMBER'))` when the column is `text` and no equivalent check exists. If the remote column is already the `member_role` enum, it is left alone. Moving to the enum is still open.
+- **`profiles`.** The `using (true)` read policy is replaced by `id = auth.uid() or shares_group_with(id)`. Updating one's own row is allowed, with `WITH CHECK`.
+- **`group_members`.** Clients cannot `INSERT` or `UPDATE`. `SELECT` for group Members. `DELETE` of one's own `MEMBER` row (a Leader cannot leave) and, for the Leader, of `MEMBER` rows of the group.
+- **RPCs** (`SECURITY DEFINER`, `search_path = ''` unless noted):
+  - `get_group_by_invite(p_invite_code text)` returns only `id`, `name`, `owner_name` and `member_count`. It checks the code format (`^[A-Za-z0-9_-]{4,64}$`, the same as `isValidInviteCode` in `lib/groups.ts`). `EXECUTE` for `anon` and `authenticated`.
+  - `join_group_by_invite(p_invite_code text)` returns the `group_id`. It requires `auth.uid()`, inserts `(group_id, auth.uid(), 'MEMBER')` with `ON CONFLICT DO NOTHING` (an existing `LEADER` is never downgraded) and raises `invalid_invite_code` (`P0002`) or `not_authenticated` (`28000`). `EXECUTE` for `authenticated` only.
+  - `create_group_service(...)` is `SECURITY INVOKER`, so RLS still applies. It inserts the `group_services` row and, when any credential field is non-empty, the `service_credentials` row, in one transaction. `EXECUTE` for `authenticated`.
+- **`group_services` constraints.** `price_per_seat_usd > 0` and `max_seats > 0` are ensured. `billing_day` moves from 1..31 to 1..28 as `group_services_billing_day_range ... NOT VALID`: it is enforced on every new or updated row, but rows that already hold 29 to 31 do not break the migration. After fixing those rows, run `alter table public.group_services validate constraint group_services_billing_day_range;`.
+- **Storage `service-qrs`.** Private bucket, 5 MB limit, `image/png`, `image/jpeg` and `image/webp` only. Path convention `{group_id}/{uuid}.{ext}` (see [Storage](#6-storage)). Only `service-qrs` policies on `storage.objects` are replaced.
+- **Indexes** on `group_members(user_id)` and `group_services(group_id)` when no index leads with those columns.
+
+Still pending for Phase 3 (not touched by this migration):
+
+- Replace the provisional `payments` table with `service_subscriptions` and `payment_records`, and add `has_approved_payment` and the `enforce_payment_transition` trigger.
+- Rewrite the `service_credentials` read policy to use `has_approved_payment` (today it checks `payments.period` and the calendar month).
+- The `payment-receipts` bucket and its policies.
+- Credentials encryption (Vault or `pgsodium`).
 
 ## 6. Storage
 
@@ -306,16 +334,17 @@ Both buckets are **private**. Public URLs are never used: the app generates shor
 
 | Bucket | Object path | Writes | Reads |
 | --- | --- | --- | --- |
-| `service-qrs` | `{user_id}/{groupId}-{uuid}.{ext}` (current path) | The Leader of the service's group | Group Members, with a signed URL (1 h) |
+| `service-qrs` | `{group_id}/{uuid}.{ext}` (legacy objects under `{user_id}/{groupId}-{uuid}.{ext}` stay readable) | The Leader of the group in the first path segment | Group Members, with a signed URL (1 h) |
 | `payment-receipts` | `{group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}` | The payment owner (`user_id` in the path = `auth.uid()`) | The owner and the group's Leader, with a signed URL |
 
-The `storage.objects` policies use the paths to decide access: in `payment-receipts`, the first segment (`group_id`) lets `is_group_leader` read, and the third (`user_id`) lets the owner write and read.
+The `storage.objects` policies use the paths to decide access. In `service-qrs`, writes require `is_group_leader` on the first path segment (checked as a uuid before casting, so other paths are rejected instead of raising an error), and reads require a `group_services` row whose `qr_image_path` equals the object name and whose group the user belongs to, which also covers legacy paths. In `payment-receipts`, the first segment (`group_id`) lets `is_group_leader` read, and the third (`user_id`) lets the owner write and read.
 
 Server-side file validation (`createServiceAction` already does it for the QR; `uploadReceiptAction` must repeat it):
 
 - Allowed types: `image/png`, `image/jpeg`, `image/webp`.
 - Maximum size: 5 MB.
-- The extension is derived from the validated MIME type, not from the original file name.
+- The real type is checked from the file's first bytes (PNG, JPEG or WebP signature), not only from the declared `file.type`.
+- The extension is derived from the detected type, not from the original file name.
 - If a step after the upload fails, the uploaded object is deleted so no orphans are left behind.
 
 ## 7. Crons
@@ -492,7 +521,7 @@ stateDiagram-v2
 - **Admin client.** `lib/supabase/admin.ts` includes `import 'server-only'` so the build fails if anyone imports it from a Client Component. It bypasses RLS, so only the crons use it.
 - **`CRON_SECRET`.** A long random string, configured in Vercel. Vercel sends it as `Authorization: Bearer <value>` in cron calls. The handler compares the value and responds `401` if it does not match. A constant-time comparison (`crypto.timingSafeEqual`) is advisable.
 - **File validation.** MIME type and size are validated on the server before uploading (see section 6). The server builds the object path from validated identifiers, never from the name the user sends.
-- **Input validation.** There is currently no validation library. Phase 2 adds `zod` to validate the data of every Server Action on the server.
+- **Input validation.** Phase 2 Server Actions validate on the server with the handwritten helpers in `lib/validation.ts`, which the forms reuse for early feedback. No validation library (`zod`) has been added; decide whether to adopt one in Phase 3.
 - **Open redirect.** `/auth/callback` validates the `next` parameter so that it only accepts internal relative paths. `proxy.ts` generates `next` from the app's own original route.
 - **RLS as the primary control.** Authorization does not depend on the UI. Every table and bucket has policies, and a trigger validates payment transitions.
 - **`SECURITY DEFINER` functions.** They use `search_path = ''` and have `EXECUTE` revoked from `public` when `anon` must not be able to call them. `get_group_by_invite` is the intentional exception: it returns the group name, the owner name and the Member count to anyone who has the invite code.
