@@ -1,32 +1,32 @@
-# Arquitectura de cupo.bo
+# cupo.bo Architecture
 
-Documento técnico de la arquitectura de cupo.bo. El roadmap y las historias de usuario están en [`planning.md`](../planning.md). La convención de ramas y commits está en [`git-workflow.md`](./git-workflow.md).
+Technical architecture of cupo.bo. The roadmap and user stories are in [`planning.md`](../planning.md). The branch and commit conventions are in [`git-workflow.md`](./git-workflow.md).
 
-> **Esquema objetivo.** El modelo de datos, las políticas RLS y los buckets descritos aquí son el **esquema objetivo**. Hay que reconciliarlo con el proyecto Supabase remoto durante la Fase 1 (ver [Migración existente y diferencias](#migración-existente-y-diferencias-con-el-esquema-objetivo)).
+> **Target schema.** The data model, RLS policies and buckets described here are the **target schema**. It must be reconciled with the remote Supabase project during Phase 1 (see [Existing migration and differences from the target schema](#existing-migration-and-differences-from-the-target-schema)).
 
-## Contenido
+## Contents
 
-1. [Visión general](#1-visión-general)
-2. [Reglas de los clientes Supabase](#2-reglas-de-los-clientes-supabase)
+1. [Overview](#1-overview)
+2. [Supabase client rules](#2-supabase-client-rules)
 3. [proxy.ts](#3-proxyts)
-4. [Modelo de datos](#4-modelo-de-datos)
-5. [RLS y funciones auxiliares](#5-rls-y-funciones-auxiliares)
+4. [Data model](#4-data-model)
+5. [RLS and helper functions](#5-rls-and-helper-functions)
 6. [Storage](#6-storage)
 7. [Crons](#7-crons)
-8. [Diagramas](#8-diagramas)
-9. [Seguridad](#9-seguridad)
+8. [Diagrams](#8-diagrams)
+9. [Security](#9-security)
 
-## 1. Visión general
+## 1. Overview
 
-cupo.bo permite repartir suscripciones (streaming, IA, etc.) entre un grupo de personas en Bolivia, sin pasarela de pagos. El líder del grupo publica un QR de cobro, los miembros pagan desde la app de su banco, suben el comprobante y el líder lo aprueba manualmente. Al aprobarse el pago, el miembro puede ver las credenciales del servicio.
+cupo.bo lets a group of people in Bolivia split subscriptions (streaming, AI, etc.) without a payment gateway. The Leader of the group publishes a payment QR, Members pay from their bank app and upload the receipt, and the Leader approves it manually. Once the payment is approved, the Member can see the service credentials.
 
-Stack: Next.js 16 (App Router, sin `src/`), React, Tailwind CSS 3, shadcn/ui, Supabase (Auth, Postgres con RLS, Storage) y Vercel (hosting y Cron).
+Stack: Next.js 16 (App Router, no `src/`), React, Tailwind CSS 3, shadcn/ui, Supabase (Auth, Postgres with RLS, Storage) and Vercel (hosting and Cron).
 
 ```mermaid
 flowchart LR
-    Browser["Navegador<br/>(miembro / líder)"]
+    Browser["Browser<br/>(Member / Leader)"]
 
-    subgraph Vercel["Next.js en Vercel"]
+    subgraph Vercel["Next.js on Vercel"]
         Proxy["proxy.ts<br/>(updateSession)"]
         RSC["Server Components"]
         SA["Server Actions<br/>(app/actions/*)"]
@@ -46,8 +46,8 @@ flowchart LR
     Proxy --> RSC
     Proxy --> SA
     Proxy -. "getClaims()" .-> Auth
-    RSC -->|"clave publishable + sesión"| PG
-    SA -->|"clave publishable + sesión"| PG
+    RSC -->|"publishable key + session"| PG
+    SA -->|"publishable key + session"| PG
     SA --> ST
     Browser -->|"OAuth / email"| Auth
     Cron -->|"GET + Bearer CRON_SECRET"| RH
@@ -55,61 +55,61 @@ flowchart LR
     RH --> FX
 ```
 
-## 2. Reglas de los clientes Supabase
+## 2. Supabase client rules
 
-Hay tres clientes. Cada uno tiene un archivo, una clave y restricciones de uso.
+There are three clients. Each one has its own file, key and usage restrictions.
 
-| Archivo | Fábrica | Clave | Dónde se usa | Prohibiciones |
+| File | Factory | Key | Where it is used | Prohibitions |
 | --- | --- | --- | --- | --- |
-| `lib/supabase/client.ts` | `createClient()` (singleton de navegador, `createBrowserClient`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client Components (formularios de login, registro, logout). | No usarlo en el servidor. No consultar datos sensibles desde el navegador si pueden resolverse en una Server Action. |
-| `lib/supabase/server.ts` | `await createClient()` (fábrica asíncrona por petición, usa `await cookies()`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + cookies de sesión | Server Components, Server Actions, Route Handlers que actúan en nombre del usuario. | No guardarlo en una variable global ni reutilizarlo entre peticiones. Crear uno nuevo en cada llamada. |
-| `lib/supabase/admin.ts` (**pendiente**, Fase 1) | `getAdminClient()` (singleton de servidor) | `SUPABASE_SERVICE_ROLE_KEY` | Solo `/api/cron/*` y tareas del sistema (insertar `exchange_rates`, crear `payment_records`). | Nunca importarlo desde código de cliente. El archivo debe empezar con `import 'server-only'`. Nunca usarlo en Server Actions disparadas por usuarios. No persistir sesión (`persistSession: false`). Esta clave **omite RLS**. |
+| `lib/supabase/client.ts` | `createClient()` (browser singleton, `createBrowserClient`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client Components (login, sign-up and logout forms). | Do not use it on the server. Do not query sensitive data from the browser if a Server Action can handle it. |
+| `lib/supabase/server.ts` | `await createClient()` (async per-request factory, uses `await cookies()`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + session cookies | Server Components, Server Actions and Route Handlers that act on behalf of the user. | Do not store it in a global variable or reuse it across requests. Create a new one on every call. |
+| `lib/supabase/admin.ts` (**pending**, Phase 1) | `getAdminClient()` (server singleton) | `SUPABASE_SERVICE_ROLE_KEY` | Only `/api/cron/*` and system tasks (inserting `exchange_rates`, creating `payment_records`). | Never import it from client code. The file must start with `import 'server-only'`. Never use it in user-triggered Server Actions. Do not persist the session (`persistSession: false`). This key **bypasses RLS**. |
 
-Notas:
+Notes:
 
-- El navegador y las acciones de usuario siempre pasan por RLS. El cliente admin existe solo para el sistema.
-- `proxy.ts` crea su propio cliente dentro de `updateSession()` (ver sección 3).
-- La clave `SUPABASE_SERVICE_ROLE_KEY` no lleva el prefijo `NEXT_PUBLIC_`, por lo que Next.js no la expone al bundle del cliente.
+- The browser and user actions always go through RLS. The admin client exists only for the system.
+- `proxy.ts` creates its own client inside `updateSession()` (see section 3).
+- The `SUPABASE_SERVICE_ROLE_KEY` key does not have the `NEXT_PUBLIC_` prefix, so Next.js does not expose it to the client bundle.
 
 ## 3. proxy.ts
 
-Desde Next.js 16 la convención de archivo `middleware` está obsoleta y se renombró a `proxy`. La documentación instalada (`node_modules/next/dist/docs/app/api-reference/file-conventions/proxy.md`) dice:
+Since Next.js 16 the `middleware` file convention is deprecated and has been renamed to `proxy`. The installed documentation (`node_modules/next/dist/docs/app/api-reference/file-conventions/proxy.md`) says:
 
 > "The `proxy.js|ts` file is used to write Proxy and run code on the server before a request is completed."
 > "Proxy executes before routes are rendered. It's particularly useful for implementing custom server-side logic like authentication, logging, or handling redirects."
 > "Proxy defaults to using the Node.js runtime. The `runtime` config option is not available in Proxy files."
 
-El archivo vive en la raíz del proyecto (al mismo nivel que `app/`), exporta una función `proxy` (o `default`) y un `config.matcher` opcional. Sin `matcher`, se ejecuta en todas las peticiones, incluidos los estáticos.
+The file lives in the project root (at the same level as `app/`), exports a `proxy` function (or `default`) and an optional `config.matcher`. Without a `matcher`, it runs on every request, including static assets.
 
-En este repositorio:
+In this repository:
 
-- `proxy.ts` exporta `proxy(request)`, que delega en `updateSession()` de `lib/supabase/proxy.ts`.
-- `updateSession()` crea un cliente Supabase con las cookies de la petición, llama a `supabase.auth.getClaims()` para refrescar la sesión y decide si redirige.
-- El `matcher` excluye `_next/static`, `_next/image`, `favicon.ico` y las imágenes `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` y `.webp`.
-- No debe ejecutarse código entre `createServerClient` y `getClaims()`. Quitar `getClaims()` puede cerrar sesiones de forma aleatoria.
-- Debe devolverse el objeto `supabaseResponse` tal cual para no desincronizar las cookies.
+- `proxy.ts` exports `proxy(request)`, which delegates to `updateSession()` from `lib/supabase/proxy.ts`.
+- `updateSession()` creates a Supabase client with the request cookies, calls `supabase.auth.getClaims()` to refresh the session and decides whether to redirect.
+- The `matcher` excludes `_next/static`, `_next/image`, `favicon.ico` and the `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp` images.
+- No code may run between `createServerClient` and `getClaims()`. Removing `getClaims()` can log users out at random.
+- The `supabaseResponse` object must be returned as is so that the cookies stay in sync.
 
-Reglas de acceso actuales:
+Current access rules:
 
-| Ruta | Sin sesión | Con sesión |
+| Route | Without a session | With a session |
 | --- | --- | --- |
-| `/auth/*` (login, sign-up, forgot-password, etc.) | Pública | Redirige a `/dashboard`, salvo `/auth/callback`, `/auth/confirm` y `/auth/update-password`. |
-| `/join/[inviteCode]` | Pública (vista previa del grupo vía RPC `get_group_by_invite`) | Accesible. |
-| Cualquier otra ruta (incluida `/`) | Redirige a `/auth/login?next=<ruta original>` | Accesible. |
+| `/auth/*` (login, sign-up, forgot-password, etc.) | Public | Redirects to `/dashboard`, except `/auth/callback`, `/auth/confirm` and `/auth/update-password`. |
+| `/join/[inviteCode]` | Public (group preview through the `get_group_by_invite` RPC) | Accessible. |
+| Any other route (including `/`) | Redirects to `/auth/login?next=<original route>` | Accessible. |
 
-> **Pendiente para la Fase 4.** El `matcher` actual también captura `/api/cron/*`. Como Vercel Cron no envía sesión, el proxy redirigiría esas peticiones a `/auth/login`. Antes de publicar los crons hay que excluir `/api/cron` del proxy (por `matcher` o como ruta pública). La autenticación de esas rutas la hace el propio handler con `CRON_SECRET`.
+> **Pending for Phase 4.** The current `matcher` also captures `/api/cron/*`. Because Vercel Cron does not send a session, the proxy would redirect those requests to `/auth/login`. Before the crons are published, `/api/cron` must be excluded from the proxy (through the `matcher` or as a public route). The handler itself authenticates those routes with `CRON_SECRET`.
 
-## 4. Modelo de datos
+## 4. Data model
 
-Esquema objetivo. Enums:
+Target schema. Enums:
 
 - `member_role`: `LEADER`, `MEMBER`.
 - `payment_status`: `PENDING`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`.
 - `subscription_status`: `ACTIVE`, `CANCELLED`.
 
 ```mermaid
-%% Esquema objetivo (Fase 1). Debe reconciliarse con el proyecto Supabase remoto.
-%% auth_users representa a auth.users (tabla gestionada por Supabase Auth).
+%% Target schema (Phase 1). It must be reconciled with the remote Supabase project.
+%% auth_users stands for auth.users (a table managed by Supabase Auth).
 erDiagram
     auth_users ||--|| profiles : "has profile"
     profiles ||--o{ groups : "owns"
@@ -209,120 +209,120 @@ erDiagram
     }
 ```
 
-Fuente: [`diagrams/er-diagram.mmd`](./diagrams/er-diagram.mmd).
+Source: [`diagrams/er-diagram.mmd`](./diagrams/er-diagram.mmd).
 
-### Tablas
+### Tables
 
-**`profiles`**. Una fila por usuario de `auth.users`.
-`id` (PK, FK a `auth.users.id`, `ON DELETE CASCADE`), `full_name`, `avatar_url`, `whatsapp_phone` (formato E.164, se usa para los enlaces `wa.me`), `created_at`, `updated_at`. La crea el trigger `handle_new_user` en `auth.users`.
+**`profiles`**. One row per `auth.users` user.
+`id` (PK, FK to `auth.users.id`, `ON DELETE CASCADE`), `full_name`, `avatar_url`, `whatsapp_phone` (E.164 format, used for `wa.me` links), `created_at`, `updated_at`. The `handle_new_user` trigger on `auth.users` creates it.
 
-**`groups`**. Un grupo con un dueño.
-`id` (PK), `name`, `owner_id` (FK a `profiles.id`), `invite_code` (único), `created_at`.
+**`groups`**. A group with an owner.
+`id` (PK), `name`, `owner_id` (FK to `profiles.id`), `invite_code` (unique), `created_at`.
 
-**`group_members`**. Pertenencia de usuarios a grupos.
-`group_id` (FK a `groups`, `ON DELETE CASCADE`), `user_id` (FK a `profiles`), `role` (`member_role`), `joined_at`. PK compuesta `(group_id, user_id)`. Un trigger en `groups` inserta al dueño como `LEADER` después de cada `INSERT`.
+**`group_members`**. Membership of users in groups.
+`group_id` (FK to `groups`, `ON DELETE CASCADE`), `user_id` (FK to `profiles`), `role` (`member_role`), `joined_at`. Composite PK `(group_id, user_id)`. A trigger on `groups` inserts the owner as `LEADER` after every `INSERT`.
 
-**`group_services`**. Un servicio compartido dentro de un grupo.
-`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`smallint`, `CHECK` entre 1 y 28, para evitar problemas con meses cortos), `qr_image_path` (bucket `service-qrs`), `is_active`, `created_at`.
+**`group_services`**. A shared service within a group.
+`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`smallint`, `CHECK` between 1 and 28, to avoid problems with short months), `qr_image_path` (bucket `service-qrs`), `is_active`, `created_at`.
 
-**`service_credentials`**. Credenciales del servicio, relación 1:1.
-`service_id` (PK y FK a `group_services`, `ON DELETE CASCADE`), `account_email`, `account_password`, `invite_link`, `extra_instructions`, `updated_at`. Hoy se guardan en texto plano (ver [Seguridad](#9-seguridad)).
+**`service_credentials`**. Service credentials, 1:1 relationship.
+`service_id` (PK and FK to `group_services`, `ON DELETE CASCADE`), `account_email`, `account_password`, `invite_link`, `extra_instructions`, `updated_at`. They are currently stored in plain text (see [Security](#9-security)).
 
-**`service_subscriptions`**. Cupo que un miembro toma en un servicio.
-`id`, `service_id`, `user_id`, `status` (`subscription_status`), `joined_at`, `cancelled_at`. Índice único parcial `(service_id, user_id) WHERE status = 'ACTIVE'`. El suscriptor debe ser miembro del grupo del servicio. El límite de cupos (cantidad de suscripciones `ACTIVE` ≤ `max_seats`) se aplica en una función `SECURITY DEFINER` o un trigger que bloquea la fila del servicio (`SELECT ... FOR UPDATE`) para evitar condiciones de carrera.
+**`service_subscriptions`**. A seat that a Member takes in a service.
+`id`, `service_id`, `user_id`, `status` (`subscription_status`), `joined_at`, `cancelled_at`. Partial unique index `(service_id, user_id) WHERE status = 'ACTIVE'`. The subscriber must be a Member of the service's group. The seat limit (number of `ACTIVE` subscriptions ≤ `max_seats`) is enforced in a `SECURITY DEFINER` function or a trigger that locks the service row (`SELECT ... FOR UPDATE`) to avoid race conditions.
 
-**`payment_records`**. Un cobro por suscripción y periodo.
-`id`, `subscription_id`, `period_start` (fecha de inicio del ciclo de cobro), `due_date`, `amount_usd` (`numeric(10,2)`), `amount_bob` (`numeric(12,2)`), `exchange_rate_id` (FK a `exchange_rates`), `status` (`payment_status`, por defecto `PENDING`), `receipt_path` (bucket `payment-receipts`), `submitted_at`, `reviewed_by` (FK a `profiles`), `reviewed_at`, `rejection_reason`, `created_at`. Restricción `UNIQUE(subscription_id, period_start)`.
+**`payment_records`**. One charge per subscription and billing period.
+`id`, `subscription_id`, `period_start` (start date of the billing period), `due_date`, `amount_usd` (`numeric(10,2)`), `amount_bob` (`numeric(12,2)`), `exchange_rate_id` (FK to `exchange_rates`), `status` (`payment_status`, default `PENDING`), `receipt_path` (bucket `payment-receipts`), `submitted_at`, `reviewed_by` (FK to `profiles`), `reviewed_at`, `rejection_reason`, `created_at`. Constraint `UNIQUE(subscription_id, period_start)`.
 
-**`exchange_rates`**. Tipo de cambio histórico.
-`id` (`bigint` identity), `base` (por defecto `'USD'`), `target` (por defecto `'BOB'`), `rate` (`numeric(12,4)`), `source`, `rate_date`, `fetched_at`. Restricción `UNIQUE(base, target, rate_date)`.
+**`exchange_rates`**. Historical exchange rates.
+`id` (`bigint` identity), `base` (default `'USD'`), `target` (default `'BOB'`), `rate` (`numeric(12,4)`), `source`, `rate_date`, `fetched_at`. Constraint `UNIQUE(base, target, rate_date)`.
 
-### Periodo vigente
+### Current billing period
 
-`period_start` es la fecha con día igual a `billing_day` en el mes actual si hoy es mayor o igual a `billing_day`. Si no, es esa fecha en el mes anterior. La zona horaria de referencia es `America/La_Paz`.
+`period_start` is the date whose day equals `billing_day` in the current month if today is greater than or equal to `billing_day`. Otherwise, it is that date in the previous month. The reference time zone is `America/La_Paz`.
 
-Ejemplo con `billing_day = 15`: el 20 de marzo el periodo vigente empieza el 15 de marzo. El 10 de marzo empieza el 15 de febrero.
+Example with `billing_day = 15`: on March 20 the current billing period starts on March 15. On March 10 it starts on February 15.
 
-## 5. RLS y funciones auxiliares
+## 5. RLS and helper functions
 
-Todas las tablas del esquema `public` tienen RLS habilitado.
+All tables in the `public` schema have RLS enabled.
 
-### Funciones auxiliares
+### Helper functions
 
-Las tres son `SECURITY DEFINER` con `set search_path = ''` (todas las referencias llevan esquema explícito). Evitan la recursión infinita de RLS al consultar `group_members` desde sus propias políticas.
+All three are `SECURITY DEFINER` with `set search_path = ''` (every reference is schema-qualified). They avoid infinite RLS recursion when `group_members` is queried from its own policies.
 
-| Función | Devuelve `true` cuando |
+| Function | Returns `true` when |
 | --- | --- |
-| `is_group_member(group_id)` | `auth.uid()` es miembro del grupo. |
-| `is_group_leader(group_id)` | `auth.uid()` es `LEADER` del grupo. |
-| `has_approved_payment(service_id)` | `auth.uid()` tiene una suscripción `ACTIVE` al servicio y un `payment_records` en estado `APPROVED` para el `period_start` vigente. |
+| `is_group_member(group_id)` | `auth.uid()` is a Member of the group. |
+| `is_group_leader(group_id)` | `auth.uid()` is the `LEADER` of the group. |
+| `has_approved_payment(service_id)` | `auth.uid()` has an `ACTIVE` subscription to the service and a `payment_records` row in `APPROVED` status for the current `period_start`. |
 
-### Políticas por tabla
+### Policies per table
 
-| Tabla | Regla |
+| Table | Rule |
 | --- | --- |
-| `profiles` | Cada usuario lee y actualiza su propia fila. Lee los perfiles de quienes comparten un grupo con él. |
-| `groups`, `group_members`, `group_services` | `SELECT` si `is_group_member`. `INSERT`, `UPDATE` y `DELETE` de servicios solo si `is_group_leader`. Unirse a un grupo ocurre por la RPC o Server Action de unión, nunca con un `INSERT` directo con un rol arbitrario. |
-| `service_credentials` | El líder tiene CRUD completo. Un miembro tiene `SELECT` solo si `has_approved_payment(service_id)`. |
-| `service_subscriptions` | Un miembro crea y cancela las suyas. El líder del grupo lee todas las suscripciones de sus servicios. |
-| `payment_records` | El miembro lee los suyos y solo puede pasar `PENDING` o `REJECTED` a `UNDER_REVIEW` con `receipt_path` informado. El líder del grupo pasa `UNDER_REVIEW` a `APPROVED` o `REJECTED`. Las filas las inserta el cron con service role. |
-| `exchange_rates` | `SELECT` para `authenticated`. Escritura solo con service role. |
+| `profiles` | Each user reads and updates their own row. They read the profiles of people who share a group with them. |
+| `groups`, `group_members`, `group_services` | `SELECT` if `is_group_member`. `INSERT`, `UPDATE` and `DELETE` on services only if `is_group_leader`. Joining a group happens through the join RPC or Server Action, never through a direct `INSERT` with an arbitrary role. |
+| `service_credentials` | The Leader has full CRUD. A Member has `SELECT` only if `has_approved_payment(service_id)`. |
+| `service_subscriptions` | A Member creates and cancels their own. The group's Leader reads all subscriptions to their services. |
+| `payment_records` | The Member reads their own and can only move `PENDING` or `REJECTED` to `UNDER_REVIEW` with `receipt_path` set. The group's Leader moves `UNDER_REVIEW` to `APPROVED` or `REJECTED`. Rows are inserted by the cron with the service role. |
+| `exchange_rates` | `SELECT` for `authenticated`. Writes only with the service role. |
 
 ### Trigger `enforce_payment_transition`
 
-RLS no restringe columnas, así que un `UPDATE` permitido podría cambiar cualquier campo. El trigger `BEFORE UPDATE` en `payment_records`:
+RLS does not restrict columns, so an allowed `UPDATE` could change any field. The `BEFORE UPDATE` trigger on `payment_records`:
 
-- Valida que la transición de estado sea una de las permitidas (ver diagrama de estados).
-- Valida el rol de quien actúa: el miembro dueño de la suscripción para `PENDING|REJECTED → UNDER_REVIEW`, el líder del grupo para `UNDER_REVIEW → APPROVED|REJECTED`.
-- Exige `receipt_path` al pasar a `UNDER_REVIEW` y `rejection_reason` al pasar a `REJECTED`.
-- Impide modificar `amount_usd`, `amount_bob`, `exchange_rate_id`, `period_start` y `subscription_id` desde sesiones de usuario.
-- Rellena `submitted_at`, `reviewed_by` y `reviewed_at` con valores del servidor.
+- Checks that the status transition is one of the allowed ones (see the state diagram).
+- Checks the role of the actor: the Member who owns the subscription for `PENDING|REJECTED → UNDER_REVIEW`, the group's Leader for `UNDER_REVIEW → APPROVED|REJECTED`.
+- Requires `receipt_path` when moving to `UNDER_REVIEW` and `rejection_reason` when moving to `REJECTED`.
+- Prevents user sessions from modifying `amount_usd`, `amount_bob`, `exchange_rate_id`, `period_start` and `subscription_id`.
+- Fills in `submitted_at`, `reviewed_by` and `reviewed_at` with server-side values.
 
-### Migración existente y diferencias con el esquema objetivo
+### Existing migration and differences from the target schema
 
-El repositorio sí contiene una migración, `supabase/migrations/20261123000000_phase2_groups_services.sql` (243 líneas, commit `6719bdd` en `dev`). No existe `supabase/config.toml`. La migración se escribió con supuestos explícitos sobre un esquema remoto de Fase 1, por lo que hay que reconciliarla. Diferencias detectadas:
+The repository does contain one migration, `supabase/migrations/20261123000000_phase2_groups_services.sql` (243 lines, commit `6719bdd` on `dev`). There is no `supabase/config.toml`. The migration was written with explicit assumptions about a remote Phase 1 schema, so it must be reconciled. Differences found:
 
-| Tema | Migración actual | Esquema objetivo |
+| Topic | Current migration | Target schema |
 | --- | --- | --- |
-| Roles | `group_members.role text` con `CHECK` | Enum `member_role` |
-| Pagos | Tabla `payments(service_id, user_id, period, status)` con estados `PENDING/APPROVED/REJECTED` | `service_subscriptions` + `payment_records` con `UNDER_REVIEW` |
-| `profiles` | Solo `id`, `full_name`. El backfill inserta una columna `email` que la sentencia `CREATE TABLE` no define (solo funciona si la tabla remota ya la tiene) | Añade `avatar_url`, `whatsapp_phone`, `created_at`, `updated_at` |
-| Lectura de `profiles` | `using (true)` para todo `authenticated` | Solo el propio perfil y los de grupos compartidos |
-| `owner_id` y `user_id` | FK a `auth.users` | FK a `profiles` |
-| `billing_day` | 1 a 31 | 1 a 28 |
-| `group_services` | Sin `is_active` | Con `is_active` |
-| `exchange_rates` | Sin `source`, `rate_date` ni restricción única | Con las tres |
-| `search_path` de helpers | `public` | `''` |
-| Unión a grupos | Política `members join self` permite `INSERT` directo con `role = 'MEMBER'` | Solo por RPC o Server Action |
-| Bucket `service-qrs` | Lectura para cualquier `authenticated`. Escritura si es líder de cualquier grupo (`is_any_leader`) y la carpeta es su `auth.uid()` | Lectura solo para miembros del grupo (URL firmada). Escritura solo del líder del grupo |
-| Credenciales | Política contra `payments.period` = primer día del mes | `has_approved_payment` contra `period_start` |
-| Destructivo | Un bloque `DO` elimina **todas** las políticas existentes de 7 tablas antes de recrearlas | Migraciones incrementales, sin borrado masivo |
+| Roles | `group_members.role text` with `CHECK` | `member_role` enum |
+| Payments | `payments(service_id, user_id, period, status)` table with `PENDING/APPROVED/REJECTED` statuses | `service_subscriptions` + `payment_records` with `UNDER_REVIEW` |
+| `profiles` | Only `id`, `full_name`. The backfill inserts an `email` column that the `CREATE TABLE` statement does not define (it only works if the remote table already has it) | Adds `avatar_url`, `whatsapp_phone`, `created_at`, `updated_at` |
+| `profiles` read access | `using (true)` for every `authenticated` user | Only the user's own profile and those of shared groups |
+| `owner_id` and `user_id` | FK to `auth.users` | FK to `profiles` |
+| `billing_day` | 1 to 31 | 1 to 28 |
+| `group_services` | No `is_active` | With `is_active` |
+| `exchange_rates` | No `source`, `rate_date` or unique constraint | With all three |
+| Helper `search_path` | `public` | `''` |
+| Joining groups | The `members join self` policy allows a direct `INSERT` with `role = 'MEMBER'` | Only through an RPC or Server Action |
+| `service-qrs` bucket | Read for any `authenticated` user. Write if the user is a Leader of any group (`is_any_leader`) and the folder is their `auth.uid()` | Read only for group Members (signed URL). Write only by the group's Leader |
+| Credentials | Policy checks `payments.period` = first day of the month | `has_approved_payment` checks `period_start` |
+| Destructive | A `DO` block drops **all** existing policies on 7 tables before recreating them | Incremental migrations, no bulk drops |
 
-Además, `supabase/.temp/` (incluye `linked-project.json` con el `ref` y la organización del proyecto) está versionado. Son archivos locales de la CLI y conviene agregarlos a `.gitignore` en la Fase 1.
+In addition, `supabase/.temp/` (which includes `linked-project.json` with the project `ref` and organization) is tracked in git. These are local CLI files and should be added to `.gitignore` in Phase 1.
 
 ## 6. Storage
 
-Ambos buckets son **privados**. Nunca se usan URLs públicas: la app genera URLs firmadas de corta duración desde el servidor.
+Both buckets are **private**. Public URLs are never used: the app generates short-lived signed URLs on the server.
 
-| Bucket | Ruta del objeto | Escribe | Lee |
+| Bucket | Object path | Writes | Reads |
 | --- | --- | --- | --- |
-| `service-qrs` | `{user_id}/{groupId}-{uuid}.{ext}` (ruta actual) | El líder del grupo del servicio | Miembros del grupo, con URL firmada (1 h) |
-| `payment-receipts` | `{group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}` | El dueño del pago (`user_id` de la ruta = `auth.uid()`) | El dueño y el líder del grupo, con URL firmada |
+| `service-qrs` | `{user_id}/{groupId}-{uuid}.{ext}` (current path) | The Leader of the service's group | Group Members, with a signed URL (1 h) |
+| `payment-receipts` | `{group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}` | The payment owner (`user_id` in the path = `auth.uid()`) | The owner and the group's Leader, with a signed URL |
 
-Las políticas de `storage.objects` usan las rutas para decidir: en `payment-receipts`, el primer segmento (`group_id`) permite a `is_group_leader` leer, y el tercero (`user_id`) permite al dueño escribir y leer.
+The `storage.objects` policies use the paths to decide access: in `payment-receipts`, the first segment (`group_id`) lets `is_group_leader` read, and the third (`user_id`) lets the owner write and read.
 
-Validación de archivos en el servidor (`createServiceAction` ya lo hace para el QR; `uploadReceiptAction` debe repetirlo):
+Server-side file validation (`createServiceAction` already does it for the QR; `uploadReceiptAction` must repeat it):
 
-- Tipos permitidos: `image/png`, `image/jpeg`, `image/webp`.
-- Tamaño máximo: 5 MB.
-- La extensión se deriva del tipo MIME validado, no del nombre original del archivo.
-- Si falla el paso posterior a la subida, se elimina el objeto subido para no dejar huérfanos.
+- Allowed types: `image/png`, `image/jpeg`, `image/webp`.
+- Maximum size: 5 MB.
+- The extension is derived from the validated MIME type, not from the original file name.
+- If a step after the upload fails, the uploaded object is deleted so no orphans are left behind.
 
 ## 7. Crons
 
-Vercel Cron llama por `GET` a rutas de la app. Los horarios están en UTC. Una ejecución al día es compatible con el plan Hobby. Bolivia es UTC-4 (`America/La_Paz`) y no usa horario de verano.
+Vercel Cron calls app routes with `GET`. Schedules are in UTC. One run per day is compatible with the Hobby plan. Bolivia is UTC-4 (`America/La_Paz`) and does not observe daylight saving time.
 
-La configuración vivirá en `vercel.json` (hoy no existe):
+The configuration will live in `vercel.json` (it does not exist today):
 
 ```json
 {
@@ -333,100 +333,100 @@ La configuración vivirá en `vercel.json` (hoy no existe):
 }
 ```
 
-| Ruta | Horario UTC | Hora en Bolivia | Función |
+| Route | UTC schedule | Time in Bolivia | Purpose |
 | --- | --- | --- | --- |
-| `/api/cron/exchange-rate` | `0 12 * * *` | 08:00 | Obtiene el tipo de cambio y lo guarda en `exchange_rates`. |
-| `/api/cron/billing-cycle` | `0 13 * * *` | 09:00 | Crea los cobros `PENDING` del día. |
+| `/api/cron/exchange-rate` | `0 12 * * *` | 08:00 | Fetches the exchange rate and stores it in `exchange_rates`. |
+| `/api/cron/billing-cycle` | `0 13 * * *` | 09:00 | Creates the day's `PENDING` charges. |
 
-Reglas comunes de los handlers:
+Rules shared by the handlers:
 
-- Validan `Authorization: Bearer ${CRON_SECRET}` y responden `401` si no coincide.
-- Usan `getAdminClient()` para escribir.
-- Son idempotentes: una segunda ejecución el mismo día no duplica filas.
-- Registran los errores en el log de la función.
+- They validate `Authorization: Bearer ${CRON_SECRET}` and respond `401` if it does not match.
+- They use `getAdminClient()` to write.
+- They are idempotent: a second run on the same day does not duplicate rows.
+- They log errors in the function log.
 
-**`exchange-rate`**. Consulta `FX_API_URL` (proveedor tipo Cucu; el endpoint exacto está pendiente de verificar), valida que la tasa sea un número finito mayor que 0 y hace `upsert` en `exchange_rates` por `(base, target, rate_date)`. Si el proveedor falla, conserva la última tasa guardada, registra el error y responde `502`.
+**`exchange-rate`**. Queries `FX_API_URL` (a Cucu-style provider; the exact endpoint is still to be verified), checks that the exchange rate is a finite number greater than 0 and does an `upsert` into `exchange_rates` by `(base, target, rate_date)`. If the provider fails, it keeps the last stored exchange rate, logs the error and responds `502`.
 
-**`billing-cycle`**. Para cada servicio activo cuyo `billing_day` coincide con el día de hoy en La Paz, crea un `payment_records` en `PENDING` por cada suscripción `ACTIVE`, con `amount_bob = amount_usd × tasa del día`, usando `INSERT ... ON CONFLICT (subscription_id, period_start) DO NOTHING`. El día se calcula con la zona `America/La_Paz`, no con la hora UTC del servidor.
+**`billing-cycle`**. For each active service whose `billing_day` matches today's date in La Paz, it creates a `PENDING` `payment_records` row for every `ACTIVE` subscription, with `amount_bob = amount_usd × the day's exchange rate`, using `INSERT ... ON CONFLICT (subscription_id, period_start) DO NOTHING`. The day is calculated in the `America/La_Paz` time zone, not from the server's UTC time.
 
-**Recordatorios por WhatsApp.** No hay API de mensajería. La interfaz del líder genera enlaces `https://wa.me/<whatsapp_phone>?text=<mensaje codificado>` (con `encodeURIComponent`) y el líder los abre manualmente.
+**WhatsApp reminders.** There is no messaging API. The Leader's interface generates `https://wa.me/<whatsapp_phone>?text=<encoded message>` links (using `encodeURIComponent`) and the Leader opens them manually.
 
-## 8. Diagramas
+## 8. Diagrams
 
-Cada diagrama tiene su fuente `.mmd` en [`docs/diagrams/`](./diagrams/).
+Each diagram has its `.mmd` source in [`docs/diagrams/`](./diagrams/).
 
-### 8.1 Modelo entidad-relación
+### 8.1 Entity-relationship model
 
-El diagrama está embebido en la [sección 4](#4-modelo-de-datos). Fuente: [`er-diagram.mmd`](./diagrams/er-diagram.mmd).
+The diagram is embedded in [section 4](#4-data-model). Source: [`er-diagram.mmd`](./diagrams/er-diagram.mmd).
 
-### 8.2 Pago, comprobante y bóveda de credenciales
+### 8.2 Payment, receipt and credentials vault
 
-Fuente: [`payment-vault-sequence.mmd`](./diagrams/payment-vault-sequence.mmd).
+Source: [`payment-vault-sequence.mmd`](./diagrams/payment-vault-sequence.mmd).
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor M as Miembro
+    actor M as Member
     participant A as App (Next.js)
     participant DB as Supabase DB (RLS)
     participant S as Storage (payment-receipts)
-    participant B as Banco
-    actor L as Líder
+    participant B as Bank
+    actor L as Leader
 
-    M->>A: Abre el servicio
-    A->>DB: SELECT payment_records (status PENDING) + exchange_rates (última tasa)
-    DB-->>A: Cobro del periodo, monto en USD y BOB
-    A->>S: createSignedUrl del QR (service-qrs)
-    S-->>A: URL firmada (1 h)
-    A-->>M: Muestra QR y monto en BOB
+    M->>A: Opens the service
+    A->>DB: SELECT payment_records (status PENDING) + exchange_rates (latest exchange rate)
+    DB-->>A: Charge for the billing period, amount in USD and BOB
+    A->>S: createSignedUrl for the QR (service-qrs)
+    S-->>A: Signed URL (1 h)
+    A-->>M: Shows the QR and the amount in BOB
 
-    M->>B: Paga con la app de su banco (fuera del sistema)
-    B-->>M: Comprobante de pago
+    M->>B: Pays with their bank app (outside the system)
+    B-->>M: Payment receipt
 
-    M->>A: uploadReceiptAction(paymentRecordId, archivo)
-    A->>A: Valida tipo y tamaño del archivo
-    A->>S: upload en {group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}
+    M->>A: uploadReceiptAction(paymentRecordId, file)
+    A->>A: Validates the file type and size
+    A->>S: upload to {group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}
     S-->>A: OK
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: El trigger enforce_payment_transition valida PENDING o REJECTED hacia UNDER_REVIEW
+    Note over DB: The enforce_payment_transition trigger validates PENDING or REJECTED to UNDER_REVIEW
     DB-->>A: OK
-    A-->>M: Comprobante en revisión
+    A-->>M: Receipt under review
 
-    L->>A: Abre la lista de pagos pendientes
-    A->>DB: SELECT payment_records (status UNDER_REVIEW) del grupo
-    DB-->>A: Pagos en revisión
-    A->>S: createSignedUrl del comprobante
-    S-->>A: URL firmada
-    A-->>L: Muestra comprobante y monto
+    L->>A: Opens the list of pending payments
+    A->>DB: SELECT payment_records (status UNDER_REVIEW) of the group
+    DB-->>A: Payments under review
+    A->>S: createSignedUrl for the receipt
+    S-->>A: Signed URL
+    A-->>L: Shows the receipt and the amount
 
-    alt El líder aprueba
+    alt The Leader approves
         L->>A: reviewPaymentAction(paymentRecordId, APPROVED)
         A->>DB: UPDATE status APPROVED, reviewed_by, reviewed_at
-        Note over DB: enforce_payment_transition valida UNDER_REVIEW hacia APPROVED y que quien actúa sea el líder
+        Note over DB: enforce_payment_transition validates UNDER_REVIEW to APPROVED and that the actor is the Leader
         DB-->>A: OK
-    else El líder rechaza
-        L->>A: reviewPaymentAction(paymentRecordId, REJECTED, motivo)
+    else The Leader rejects
+        L->>A: reviewPaymentAction(paymentRecordId, REJECTED, reason)
         A->>DB: UPDATE status REJECTED, rejection_reason
         DB-->>A: OK
-        A-->>M: Pago rechazado con motivo
-        M->>A: uploadReceiptAction (nuevo comprobante)
-        Note over M,DB: El estado vuelve a UNDER_REVIEW y se repite la revisión
+        A-->>M: Payment rejected with a reason
+        M->>A: uploadReceiptAction (new receipt)
+        Note over M,DB: The status goes back to UNDER_REVIEW and the review is repeated
     end
 
-    M->>A: Solicita las credenciales del servicio
+    M->>A: Requests the service credentials
     A->>DB: SELECT service_credentials WHERE service_id
-    alt has_approved_payment(service_id) es true
-        DB-->>A: Fila con las credenciales
-        A-->>M: Muestra cuenta, contraseña y enlace
-    else Pago aún no aprobado
-        DB-->>A: 0 filas (RLS)
-        A-->>M: Credenciales bloqueadas
+    alt has_approved_payment(service_id) is true
+        DB-->>A: Row with the credentials
+        A-->>M: Shows the account, password and link
+    else Payment not approved yet
+        DB-->>A: 0 rows (RLS)
+        A-->>M: Credentials locked
     end
 ```
 
-### 8.3 Cron de tipo de cambio
+### 8.3 Exchange rate cron
 
-Fuente: [`exchange-rate-cron-sequence.mmd`](./diagrams/exchange-rate-cron-sequence.mmd).
+Source: [`exchange-rate-cron-sequence.mmd`](./diagrams/exchange-rate-cron-sequence.mmd).
 
 ```mermaid
 sequenceDiagram
@@ -435,66 +435,66 @@ sequenceDiagram
     participant R as Route Handler /api/cron/exchange-rate
     participant FX as FX API (FX_API_URL)
     participant DB as Supabase DB
-    actor U as Cliente (navegador)
+    actor U as Client (browser)
     participant SC as Server Component
 
     C->>R: GET /api/cron/exchange-rate (Authorization Bearer CRON_SECRET)
-    alt Secreto inválido o ausente
+    alt Invalid or missing secret
         R-->>C: 401 Unauthorized
-    else Secreto válido
-        R->>FX: GET tipo de cambio USD a BOB
-        alt La API responde correctamente
-            FX-->>R: JSON con la tasa
-            R->>R: Valida respuesta (número finito y mayor que 0)
+    else Valid secret
+        R->>FX: GET USD to BOB exchange rate
+        alt The API responds successfully
+            FX-->>R: JSON with the exchange rate
+            R->>R: Validates the response (finite number greater than 0)
             R->>DB: getAdminClient().upsert exchange_rates (base, target, rate_date)
             DB-->>R: OK
             R-->>C: 200 OK
-        else La API falla o la respuesta no es válida
-            FX--xR: Error, timeout o datos inválidos
-            R->>R: Registra el error y conserva la última tasa
+        else The API fails or the response is invalid
+            FX--xR: Error, timeout or invalid data
+            R->>R: Logs the error and keeps the latest exchange rate
             R-->>C: 502 Bad Gateway
         end
     end
 
-    U->>SC: Abre un servicio o el dashboard
-    SC->>DB: SELECT última tasa USD a BOB (RLS: authenticated puede leer)
+    U->>SC: Opens a service or the dashboard
+    SC->>DB: SELECT latest USD to BOB exchange rate (RLS: authenticated can read)
     DB-->>SC: rate
-    SC-->>U: Monto en BOB calculado con la tasa
+    SC-->>U: Amount in BOB calculated with the exchange rate
 ```
 
-### 8.4 Estados de un pago
+### 8.4 Payment states
 
-Fuente: [`payment-status-state.mmd`](./diagrams/payment-status-state.mmd).
+Source: [`payment-status-state.mmd`](./diagrams/payment-status-state.mmd).
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING : cron billing-cycle crea el cobro
-    PENDING --> UNDER_REVIEW : el miembro sube el comprobante
-    UNDER_REVIEW --> APPROVED : el líder aprueba
-    UNDER_REVIEW --> REJECTED : el líder rechaza con motivo
-    REJECTED --> UNDER_REVIEW : el miembro vuelve a subir el comprobante
+    [*] --> PENDING : billing-cycle cron creates the charge
+    PENDING --> UNDER_REVIEW : the Member uploads the receipt
+    UNDER_REVIEW --> APPROVED : the Leader approves
+    UNDER_REVIEW --> REJECTED : the Leader rejects with a reason
+    REJECTED --> UNDER_REVIEW : the Member uploads the receipt again
     APPROVED --> [*]
 
     note right of APPROVED
-        APPROVED desbloquea la bóveda
-        de credenciales durante el periodo
+        APPROVED unlocks the credentials vault
+        for the billing period
     end note
 
     note left of UNDER_REVIEW
-        Las transiciones y el rol de quien las ejecuta
-        los valida el trigger enforce_payment_transition
+        The enforce_payment_transition trigger validates
+        the transitions and the role of whoever performs them
     end note
 ```
 
-## 9. Seguridad
+## 9. Security
 
-- **Secretos.** `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` y `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` son solo de servidor. Nunca llevan prefijo `NEXT_PUBLIC_`, no se registran en logs y no se versionan. `.env*` está fuera de git, salvo `.env.example` con nombres y valores de ejemplo.
-- **Cliente admin.** `lib/supabase/admin.ts` lleva `import 'server-only'` para que el build falle si alguien lo importa desde un Client Component. Omite RLS, así que solo lo usan los crons.
-- **`CRON_SECRET`.** Cadena aleatoria larga, configurada en Vercel. Vercel la envía como `Authorization: Bearer <valor>` en las llamadas de cron. El handler compara el valor y responde `401` si no coincide. Conviene una comparación en tiempo constante (`crypto.timingSafeEqual`).
-- **Validación de archivos.** Tipo MIME y tamaño se validan en el servidor antes de subir (ver sección 6). La ruta del objeto la construye el servidor con identificadores validados, nunca con el nombre que envía el usuario.
-- **Validación de entrada.** Hoy no hay librería de validación. La Fase 2 incorpora `zod` para validar los datos de cada Server Action en el servidor.
-- **Redirección abierta.** `/auth/callback` valida el parámetro `next` para aceptar solo rutas relativas internas. `proxy.ts` genera `next` a partir de la ruta original de la propia app.
-- **RLS como control principal.** La autorización no depende de la UI. Cada tabla y bucket tiene políticas, y las transiciones de pago las valida un trigger.
-- **Funciones `SECURITY DEFINER`.** Usan `search_path = ''` y se les revoca `EXECUTE` a `public` cuando no deben ser invocables por `anon`. `get_group_by_invite` es la excepción intencional: devuelve nombre del grupo, nombre del dueño y número de miembros a quien tenga el código de invitación.
-- **Credenciales en texto plano (riesgo abierto).** `service_credentials.account_password` se guarda sin cifrar. Quien obtenga acceso a la base de datos o a un backup las vería. En la Fase 3 hay que evaluar Supabase Vault o `pgsodium` (cifrado en reposo con descifrado controlado por una función) y decidir si el costo de complejidad se justifica. Mientras tanto, RLS limita la lectura al líder y a miembros con pago aprobado.
-- **Códigos de invitación.** `invite_code` es un secreto de acceso al grupo. Debe tener suficiente entropía y el líder debería poder regenerarlo.
+- **Secrets.** `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` are server-only. They never have the `NEXT_PUBLIC_` prefix, are never written to logs and are never committed. `.env*` is kept out of git, except `.env.example` with names and sample values.
+- **Admin client.** `lib/supabase/admin.ts` includes `import 'server-only'` so the build fails if anyone imports it from a Client Component. It bypasses RLS, so only the crons use it.
+- **`CRON_SECRET`.** A long random string, configured in Vercel. Vercel sends it as `Authorization: Bearer <value>` in cron calls. The handler compares the value and responds `401` if it does not match. A constant-time comparison (`crypto.timingSafeEqual`) is advisable.
+- **File validation.** MIME type and size are validated on the server before uploading (see section 6). The server builds the object path from validated identifiers, never from the name the user sends.
+- **Input validation.** There is currently no validation library. Phase 2 adds `zod` to validate the data of every Server Action on the server.
+- **Open redirect.** `/auth/callback` validates the `next` parameter so that it only accepts internal relative paths. `proxy.ts` generates `next` from the app's own original route.
+- **RLS as the primary control.** Authorization does not depend on the UI. Every table and bucket has policies, and a trigger validates payment transitions.
+- **`SECURITY DEFINER` functions.** They use `search_path = ''` and have `EXECUTE` revoked from `public` when `anon` must not be able to call them. `get_group_by_invite` is the intentional exception: it returns the group name, the owner name and the Member count to anyone who has the invite code.
+- **Plain-text credentials (open risk).** `service_credentials.account_password` is stored unencrypted. Anyone who gains access to the database or a backup would see them. In Phase 3, Supabase Vault or `pgsodium` (encryption at rest with decryption controlled by a function) must be evaluated, deciding whether the added complexity is worth it. Until then, RLS limits reads to the Leader and to Members with an approved payment.
+- **Invite codes.** `invite_code` is an access secret for the group. It must have enough entropy and the Leader should be able to regenerate it.

@@ -1,27 +1,27 @@
-# Flujo de trabajo con Git
+# Git Workflow
 
-Convención de ramas, commits y pull requests de cupo.bo. El roadmap está en [`planning.md`](../planning.md) y la arquitectura en [`architecture.md`](./architecture.md).
+Branch, commit and pull request conventions for cupo.bo. The roadmap is in [`planning.md`](../planning.md) and the architecture is in [`architecture.md`](./architecture.md).
 
-## 1. Modelo de ramas
+## 1. Branch model
 
-| Rama | Propósito | Se crea desde | Se integra en |
+| Branch | Purpose | Created from | Merged into |
 | --- | --- | --- | --- |
-| `main` | Solo producción. Cada commit es desplegable. | n/a | Recibe merges por PR desde `develop` o desde `hotfix/*`. |
-| `develop` | Integración. Aquí se juntan las funcionalidades terminadas. | `main` (o desde `dev`, ver nota) | `main` por PR. |
-| `feat/phase-<N>-<slug>` | Una funcionalidad de una fase del roadmap. | `develop` | `develop` por PR. |
-| `fix/<slug>` | Corrección de un error que no es urgente. | `develop` | `develop` por PR. |
-| `docs/<slug>` | Cambios solo de documentación. | `develop` | `develop` por PR. |
-| `hotfix/<slug>` | Corrección urgente de producción. | `main` | `main` por PR y luego `develop`. |
+| `main` | Production only. Every commit is deployable. | n/a | Receives merges by PR from `develop` or from `hotfix/*`. |
+| `develop` | Integration. Finished features are collected here. | `main` (or `dev`, see note) | `main` by PR. |
+| `feat/phase-<N>-<slug>` | One feature of a roadmap phase. | `develop` | `develop` by PR. |
+| `fix/<slug>` | Fix for a non-urgent bug. | `develop` | `develop` by PR. |
+| `docs/<slug>` | Documentation-only changes. | `develop` | `develop` by PR. |
+| `hotfix/<slug>` | Urgent production fix. | `main` | `main` by PR, then `develop`. |
 
-Ejemplos de nombres: `feat/phase-1-schema-migrations`, `feat/phase-3-receipt-upload`, `fix/join-duplicate-member`, `docs/initial-planning`, `hotfix/cron-secret-check`.
+Example names: `feat/phase-1-schema-migrations`, `feat/phase-3-receipt-upload`, `fix/join-duplicate-member`, `docs/initial-planning`, `hotfix/cron-secret-check`.
 
-> **Nota sobre `dev` y `develop`.** El repositorio tenía una rama histórica `dev` (local y en `origin`) con el trabajo más reciente. La rama de integración de la convención es `develop`, y se creó a partir de la punta de `dev` (en ese momento `main`, `dev` y `develop` apuntaban al mismo commit). Se recomienda retirar `dev` cuando se confirme el estado del remoto, pero esa decisión le corresponde al dueño del repositorio. Mientras tanto, no se borra ni se renombra `dev`, y el trabajo nuevo parte de `develop`.
+> **Note on `dev` and `develop`.** The repository had a historical `dev` branch (local and on `origin`) with the most recent work. The integration branch in this convention is `develop`, and it was created from the tip of `dev` (at that moment `main`, `dev` and `develop` pointed to the same commit). We recommend retiring `dev` once the state of the remote is confirmed, but that decision belongs to the repository owner. In the meantime, `dev` is neither deleted nor renamed, and new work starts from `develop`.
 
-### Ejemplo de historial
+### Example history
 
 ```mermaid
 gitGraph
-    commit id: "release inicial"
+    commit id: "initial release"
     branch develop
     checkout develop
     commit id: "docs(planning)"
@@ -48,23 +48,23 @@ gitGraph
     merge hotfix/cron-secret-check
 ```
 
-## 2. Ciclo de vida de una rama
+## 2. Branch lifecycle
 
-1. **Crear la rama** desde la base correcta: `git switch -c feat/phase-2-groups-and-services develop`.
-2. **Hacer commits atómicos** siguiendo [Conventional Commits](#3-conventional-commits).
-3. **Actualizar con `develop`** antes del PR. En una rama local que nadie más usa y que no se publicó, se puede hacer `git rebase develop`. En una rama ya publicada, se hace `git merge develop` para no reescribir historia compartida.
-4. **Abrir el PR** hacia `develop` con esta lista:
-   - [ ] `lint` pasa.
-   - [ ] `build` pasa.
-   - [ ] RLS probado con 2 usuarios (si cambia la base de datos o Storage).
-   - [ ] Migración versionada en `supabase/migrations/` (si cambia el esquema).
-   - [ ] Tipos regenerados en `lib/supabase/database.types.ts` (si cambia el esquema).
-   - [ ] Documentación actualizada (`planning.md`, `docs/`).
-   - [ ] Sin archivos `.env*` ni secretos en el diff.
-5. **Integrar el PR.** Se recomienda **merge commit** para conservar los commits atómicos de la rama. Un squash solo sirve para ramas pequeñas o con historial desordenado.
-6. **Borrar la rama** ya integrada, tanto en el remoto como en local.
+1. **Create the branch** from the right base: `git switch -c feat/phase-2-groups-and-services develop`.
+2. **Make atomic commits** following [Conventional Commits](#3-conventional-commits).
+3. **Update from `develop`** before the PR. On a local branch that nobody else uses and that has not been published, you can run `git rebase develop`. On a branch that is already published, run `git merge develop` so shared history is not rewritten.
+4. **Open the PR** against `develop` with this checklist:
+   - [ ] `lint` passes.
+   - [ ] `build` passes.
+   - [ ] RLS tested with 2 users (if the database or Storage changes).
+   - [ ] Migration versioned in `supabase/migrations/` (if the schema changes).
+   - [ ] Types regenerated in `lib/supabase/database.types.ts` (if the schema changes).
+   - [ ] Documentation updated (`planning.md`, `docs/`).
+   - [ ] No `.env*` files or secrets in the diff.
+5. **Merge the PR.** A **merge commit** is recommended to keep the branch's atomic commits. A squash is only suitable for small branches or branches with a messy history.
+6. **Delete the branch** once merged, both on the remote and locally.
 
-Los PR de `develop` a `main` se hacen con merge commit y llevan una etiqueta de versión (`vX.Y.Z`).
+PRs from `develop` to `main` use a merge commit and carry a version tag (`vX.Y.Z`).
 
 ## 3. Conventional Commits
 
@@ -74,50 +74,50 @@ Formato:
 <type>(<scope>): <summary>
 ```
 
-Reglas del resumen: en inglés, en modo imperativo ("add", no "added"), sin punto final y de **72 caracteres o menos** en total. El cuerpo es opcional. Se separa con una línea en blanco y explica el porqué.
+Summary rules: in English, in the imperative mood ("add", not "added"), with no trailing period and **72 characters or fewer** in total. The body is optional. It is separated by a blank line and explains the why.
 
-### Tipos
+### Types
 
-| Tipo | Uso |
+| Type | Use |
 | --- | --- |
-| `feat` | Funcionalidad nueva para el usuario. |
-| `fix` | Corrección de un error. |
-| `docs` | Solo documentación. |
-| `chore` | Mantenimiento que no cambia comportamiento (dependencias, tipos generados, configuración). |
-| `refactor` | Cambio de código sin cambiar comportamiento. |
-| `db` | **Tipo propio de este proyecto.** Migraciones, SQL, RLS, funciones, triggers y políticas de Storage. No es parte del estándar Conventional Commits. |
-| `test` | Pruebas. |
-| `style` | Formato sin cambio de lógica. |
-| `perf` | Mejora de rendimiento. |
-| `ci` | Pipelines y automatización (GitHub Actions, Vercel). |
+| `feat` | New user-facing feature. |
+| `fix` | Bug fix. |
+| `docs` | Documentation only. |
+| `chore` | Maintenance that does not change behavior (dependencies, generated types, configuration). |
+| `refactor` | Code change that does not change behavior. |
+| `db` | **Project-specific type.** Migrations, SQL, RLS, functions, triggers and Storage policies. It is not part of the Conventional Commits standard. |
+| `test` | Tests. |
+| `style` | Formatting with no logic change. |
+| `perf` | Performance improvement. |
+| `ci` | Pipelines and automation (GitHub Actions, Vercel). |
 
-### Scopes sugeridos
+### Suggested scopes
 
-`auth`, `groups`, `services`, `subscriptions`, `payments`, `vault`, `fx`, `billing`, `ui`, `storage`, `cron`. También se aceptan `planning`, `architecture`, `git` y `types` para documentación y tipos generados.
+`auth`, `groups`, `services`, `subscriptions`, `payments`, `vault`, `fx`, `billing`, `ui`, `storage`, `cron`. `planning`, `architecture`, `git` and `types` are also accepted for documentation and generated types.
 
-### Ejemplos
+### Examples
 
 ```text
 feat(auth): add google oauth sign-in
 fix(groups): avoid duplicate member on repeated join
 db(payments): add enforce_payment_transition trigger
 chore(types): regenerate supabase types
-docs(planning): mark HUS-04 to HUS-06 as done
+docs(planning): mark US-04 to US-06 as done
 ```
 
-## 4. Reglas de atomicidad
+## 4. Atomicity rules
 
-- **Un cambio lógico por commit.** Si el mensaje necesita "y" para describirse, probablemente son dos commits.
-- **Una migración nunca se mezcla con UI.** Los cambios de base de datos van en commits `db(...)` separados de los `feat(...)`.
-- **Cada commit compila.** Un commit intermedio roto dificulta `git bisect` y las reversiones.
-- **Nunca se versiona `.env*`.** Solo `.env.example`, con nombres y valores de ejemplo.
-- **Los tipos generados van en su propio commit:** `chore(types): regenerate supabase types`, después de la migración que los provoca.
-- **No se añaden archivos con `git add .` ni `git add -A`.** Se agregan por ruta o con `git add -p` para no arrastrar archivos ajenos.
-- **No se reescribe historia publicada.** Nada de `push --force` sobre `main`, `develop` ni ramas compartidas.
+- **One logical change per commit.** If the message needs "and" to describe it, it is probably two commits.
+- **A migration is never mixed with UI.** Database changes go in `db(...)` commits separate from `feat(...)` commits.
+- **Every commit builds.** A broken intermediate commit makes `git bisect` and reverts harder.
+- **`.env*` is never committed.** Only `.env.example`, with names and sample values.
+- **Generated types go in their own commit:** `chore(types): regenerate supabase types`, after the migration that causes them.
+- **Do not stage files with `git add .` or `git add -A`.** Stage them by path or with `git add -p` so unrelated files are not swept in.
+- **Published history is never rewritten.** No `push --force` on `main`, `develop` or shared branches.
 
-## 5. Ejemplo: Fase 2 en `feat/phase-2-groups-and-services`
+## 5. Example: Phase 2 on `feat/phase-2-groups-and-services`
 
-Secuencia sugerida de commits:
+Suggested commit sequence:
 
 1. `db(groups): add groups and group_members tables with leader trigger`
 2. `db(groups): add get_group_by_invite rpc and rls helpers`
@@ -127,13 +127,13 @@ Secuencia sugerida de commits:
 6. `feat(groups): implement createGroup and joinGroup server actions`
 7. `feat(services): implement createService action with qr upload`
 8. `feat(ui): add group invite page and service creation form`
-9. `docs(planning): mark HUS-04 to HUS-06 as done`
+9. `docs(planning): mark US-04 to US-06 as done`
 
-Los commits 1 a 4 son SQL, el 5 son tipos, del 6 al 8 es código de aplicación y el 9 es documentación. Esa separación permite revisar y revertir cada capa por separado.
+Commits 1 to 4 are SQL, 5 is types, 6 to 8 are application code and 9 is documentation. This separation lets each layer be reviewed and reverted on its own.
 
-## 6. Ejemplos para las Fases 3 y 4
+## 6. Examples for Phases 3 and 4
 
-**Fase 3** (por ejemplo `feat/phase-3-receipt-upload`):
+**Phase 3** (for example `feat/phase-3-receipt-upload`):
 
 ```text
 db(payments): add payment_records table and payment_status enum
@@ -142,10 +142,10 @@ db(storage): add payment-receipts bucket and policies
 chore(types): regenerate supabase types
 feat(payments): implement uploadReceiptAction with file validation
 feat(ui): add receipt upload form and payment status badge
-docs(planning): mark HUS-08 as done
+docs(planning): mark US-08 as done
 ```
 
-**Fase 4** (por ejemplo `feat/phase-4-exchange-rate-cron`):
+**Phase 4** (for example `feat/phase-4-exchange-rate-cron`):
 
 ```text
 feat(cron): add exchange-rate route handler with bearer auth
@@ -155,37 +155,37 @@ fix(auth): exclude /api/cron from proxy matcher
 docs(architecture): document fx provider endpoint
 ```
 
-## 7. Comandos útiles
+## 7. Useful commands
 
 ```bash
-# Crear una rama desde develop
+# Create a branch from develop
 git switch -c feat/phase-2-groups-and-services develop
 
-# Ver qué cambió y qué está preparado
+# See what changed and what is staged
 git status
 git diff
 git diff --staged
 
-# Preparar solo partes de un archivo
+# Stage only parts of a file
 git add -p
 
-# Preparar archivos por ruta (nunca git add . ni git add -A)
+# Stage files by path (never git add . or git add -A)
 git add supabase/migrations/<timestamp>_add_groups.sql
 
-# Commit con mensaje convencional
+# Commit with a conventional message
 git commit -m "db(groups): add groups and group_members tables with leader trigger"
 
-# Commitear solo ciertas rutas, aunque haya otros archivos preparados
+# Commit only certain paths, even if other files are staged
 git commit -m "docs(git): add branching strategy and commit conventions" -- docs/git-workflow.md
 
-# Historial compacto
+# Compact history
 git log --oneline --graph --all -n 20
 
-# Limpiar el historial de una rama LOCAL que aún NO se publicó, antes del PR
+# Clean up the history of a LOCAL branch that has NOT been published yet, before the PR
 git rebase -i develop
 
-# Traer cambios de develop a una rama ya publicada (sin reescribir historia)
+# Bring changes from develop into an already published branch (without rewriting history)
 git merge develop
 ```
 
-> `git rebase -i` reescribe commits. Úsalo solo en ramas locales que no se hayan publicado. Si la rama ya está en el remoto o alguien más la usa, usa `git merge develop`.
+> `git rebase -i` rewrites commits. Use it only on local branches that have not been published. If the branch is already on the remote or someone else uses it, use `git merge develop`.

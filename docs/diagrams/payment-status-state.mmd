@@ -1,17 +1,17 @@
 stateDiagram-v2
-    [*] --> PENDING : cron billing-cycle crea el cobro
-    PENDING --> UNDER_REVIEW : el miembro sube el comprobante
-    UNDER_REVIEW --> APPROVED : el líder aprueba
-    UNDER_REVIEW --> REJECTED : el líder rechaza con motivo
-    REJECTED --> UNDER_REVIEW : el miembro vuelve a subir el comprobante
+    [*] --> PENDING : billing-cycle cron creates the charge
+    PENDING --> UNDER_REVIEW : the Member uploads the receipt
+    UNDER_REVIEW --> APPROVED : the Leader approves
+    UNDER_REVIEW --> REJECTED : the Leader rejects with a reason
+    REJECTED --> UNDER_REVIEW : the Member uploads the receipt again
     APPROVED --> [*]
 
     note right of APPROVED
-        APPROVED desbloquea la bóveda
-        de credenciales durante el periodo
+        APPROVED unlocks the credentials vault
+        for the billing period
     end note
 
     note left of UNDER_REVIEW
-        Las transiciones y el rol de quien las ejecuta
-        los valida el trigger enforce_payment_transition
+        The enforce_payment_transition trigger validates
+        the transitions and the role of whoever performs them
     end note

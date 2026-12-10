@@ -1,58 +1,58 @@
 sequenceDiagram
     autonumber
-    actor M as Miembro
+    actor M as Member
     participant A as App (Next.js)
     participant DB as Supabase DB (RLS)
     participant S as Storage (payment-receipts)
-    participant B as Banco
-    actor L as Líder
+    participant B as Bank
+    actor L as Leader
 
-    M->>A: Abre el servicio
-    A->>DB: SELECT payment_records (status PENDING) + exchange_rates (última tasa)
-    DB-->>A: Cobro del periodo, monto en USD y BOB
-    A->>S: createSignedUrl del QR (service-qrs)
-    S-->>A: URL firmada (1 h)
-    A-->>M: Muestra QR y monto en BOB
+    M->>A: Opens the service
+    A->>DB: SELECT payment_records (status PENDING) + exchange_rates (latest exchange rate)
+    DB-->>A: Charge for the billing period, amount in USD and BOB
+    A->>S: createSignedUrl for the QR (service-qrs)
+    S-->>A: Signed URL (1 h)
+    A-->>M: Shows the QR and the amount in BOB
 
-    M->>B: Paga con la app de su banco (fuera del sistema)
-    B-->>M: Comprobante de pago
+    M->>B: Pays with their bank app (outside the system)
+    B-->>M: Payment receipt
 
-    M->>A: uploadReceiptAction(paymentRecordId, archivo)
-    A->>A: Valida tipo y tamaño del archivo
-    A->>S: upload en {group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}
+    M->>A: uploadReceiptAction(paymentRecordId, file)
+    A->>A: Validates the file type and size
+    A->>S: upload to {group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}
     S-->>A: OK
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: El trigger enforce_payment_transition valida PENDING o REJECTED hacia UNDER_REVIEW
+    Note over DB: The enforce_payment_transition trigger validates PENDING or REJECTED to UNDER_REVIEW
     DB-->>A: OK
-    A-->>M: Comprobante en revisión
+    A-->>M: Receipt under review
 
-    L->>A: Abre la lista de pagos pendientes
-    A->>DB: SELECT payment_records (status UNDER_REVIEW) del grupo
-    DB-->>A: Pagos en revisión
-    A->>S: createSignedUrl del comprobante
-    S-->>A: URL firmada
-    A-->>L: Muestra comprobante y monto
+    L->>A: Opens the list of pending payments
+    A->>DB: SELECT payment_records (status UNDER_REVIEW) of the group
+    DB-->>A: Payments under review
+    A->>S: createSignedUrl for the receipt
+    S-->>A: Signed URL
+    A-->>L: Shows the receipt and the amount
 
-    alt El líder aprueba
+    alt The Leader approves
         L->>A: reviewPaymentAction(paymentRecordId, APPROVED)
         A->>DB: UPDATE status APPROVED, reviewed_by, reviewed_at
-        Note over DB: enforce_payment_transition valida UNDER_REVIEW hacia APPROVED y que quien actúa sea el líder
+        Note over DB: enforce_payment_transition validates UNDER_REVIEW to APPROVED and that the actor is the Leader
         DB-->>A: OK
-    else El líder rechaza
-        L->>A: reviewPaymentAction(paymentRecordId, REJECTED, motivo)
+    else The Leader rejects
+        L->>A: reviewPaymentAction(paymentRecordId, REJECTED, reason)
         A->>DB: UPDATE status REJECTED, rejection_reason
         DB-->>A: OK
-        A-->>M: Pago rechazado con motivo
-        M->>A: uploadReceiptAction (nuevo comprobante)
-        Note over M,DB: El estado vuelve a UNDER_REVIEW y se repite la revisión
+        A-->>M: Payment rejected with a reason
+        M->>A: uploadReceiptAction (new receipt)
+        Note over M,DB: The status goes back to UNDER_REVIEW and the review is repeated
     end
 
-    M->>A: Solicita las credenciales del servicio
+    M->>A: Requests the service credentials
     A->>DB: SELECT service_credentials WHERE service_id
-    alt has_approved_payment(service_id) es true
-        DB-->>A: Fila con las credenciales
-        A-->>M: Muestra cuenta, contraseña y enlace
-    else Pago aún no aprobado
-        DB-->>A: 0 filas (RLS)
-        A-->>M: Credenciales bloqueadas
+    alt has_approved_payment(service_id) is true
+        DB-->>A: Row with the credentials
+        A-->>M: Shows the account, password and link
+    else Payment not approved yet
+        DB-->>A: 0 rows (RLS)
+        A-->>M: Credentials locked
     end

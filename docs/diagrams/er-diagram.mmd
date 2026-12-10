@@ -1,5 +1,5 @@
-%% Esquema objetivo (Fase 1). Debe reconciliarse con el proyecto Supabase remoto.
-%% auth_users representa a auth.users (tabla gestionada por Supabase Auth).
+%% Target schema (Phase 1). It must be reconciled with the remote Supabase project.
+%% auth_users stands for auth.users (a table managed by Supabase Auth).
 erDiagram
     auth_users ||--|| profiles : "has profile"
     profiles ||--o{ groups : "owns"
