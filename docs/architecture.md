@@ -1,13 +1,13 @@
 # cupo.bo Architecture
 
-Technical architecture of cupo.bo as implemented through Phase 4. The roadmap and user stories are in [`planning.md`](../planning.md). The branch and commit conventions are in [`git-workflow.md`](./git-workflow.md).
+Technical architecture of cupo.bo. Phases 1 to 4 were built on Supabase and Vercel. The app is moving to AWS Amplify (Gen 3): hosting, PostgreSQL, auth and storage. This document describes the **target design on Amplify** and says where the code has not caught up yet. The roadmap and user stories are in [`planning.md`](../planning.md) (phase 5 covers the migration). The branch and commit conventions are in [`git-workflow.md`](./git-workflow.md).
 
-> **Schema status.** The schema described here is what the four migrations in `supabase/migrations/` create. None of the Phase 3 and Phase 4 SQL has been applied to the remote Supabase project yet, and the remote may still differ from the repository (see [Existing migration and differences from the target schema](#existing-migration-and-differences-from-the-target-schema)). The SQL was tested against a throwaway PostgreSQL with Supabase stubs, not against the remote project.
+> **Migration status.** Done in the repository: Amplify configuration and adapter (`amplify.jsonc`), the Gen 3 schema (`migrations/20261210000000_initial_schema.sql`), auth, session handling and the three backend clients (`lib/backend/*`). **Not done yet:** object storage (`lib/storage/` is a stub that reports "not configured", so QR and receipt uploads fail until the S3 integration exists), the GitHub Actions cron workflow, and the review of the dashboard queries against the Gen 3 limits. The schema was tested against a throwaway PostgreSQL 17 with Gen 3 stubs and against the real local Amplify backend (`aws amplifygen3 local run`). Nothing has been deployed to AWS yet. This is a fresh start: no Supabase data is migrated.
 
 ## Contents
 
 1. [Overview](#1-overview)
-2. [Supabase client rules](#2-supabase-client-rules)
+2. [Backend client rules](#2-backend-client-rules)
 3. [proxy.ts](#3-proxyts)
 4. [Data model](#4-data-model)
 5. [RLS, functions and triggers](#5-rls-functions-and-triggers)
@@ -16,68 +16,87 @@ Technical architecture of cupo.bo as implemented through Phase 4. The roadmap an
 8. [Dashboards](#8-dashboards)
 9. [Diagrams](#9-diagrams)
 10. [Security](#10-security)
+11. [Hosting, environments and deployment](#11-hosting-environments-and-deployment)
 
 ## 1. Overview
 
 cupo.bo lets a group of people in Bolivia split subscriptions (streaming, AI, etc.) without a payment gateway. The Leader of the group publishes a payment QR, Members subscribe to services and pay from their bank app, upload the receipt, and the Leader approves it manually (or marks it paid in cash). Once the payment of the current billing period is approved, the Member can see the service credentials. Prices are in USD. Each charge freezes the BOB amount with the exchange rate of the day it is created.
 
-Stack: Next.js 16.5 (App Router, Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui (new-york), Supabase (Auth, Postgres with RLS, Storage) and Vercel (hosting and Cron). Package manager: pnpm.
+Stack: Next.js 16.5 (App Router, Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui (new-york), AWS Amplify Gen 3 (Hosting, backend with PostgreSQL 17 and Better Auth, S3 integration) and GitHub Actions (crons). Package manager: pnpm (hoisted `node_modules`).
+
+How the Amplify backend works (docs: [How the Amplify backend works](https://docs.aws.amazon.com/amplify/latest/userguide/backend-how-it-works.html)):
+
+- **Data API.** A PostgREST-compatible HTTPS API generated from the `public` schema. Every request runs as a database role: `anon` (publishable key only), `authenticated` (publishable key plus the user's JWT, `auth.uid()` returns the user id as `text`) or `service_role` (an AWS SigV4-signed request from an identity with `amplifygen3:Connect`, which bypasses RLS). There is no secret key.
+- **Auth.** Managed Better Auth with email and password (email verification and password reset) and Google. Users live in `auth."user"`, which the app can reference but never change with SQL.
+- **Backend branches.** Every environment keeps its data in backend branches. A branch has its own database, users, publishable key and URL, and no rows or users are copied between branches (see [section 11](#11-hosting-environments-and-deployment)).
 
 ```mermaid
 flowchart LR
     Browser["Browser<br/>(Member / Leader)"]
 
-    subgraph Vercel["Next.js on Vercel"]
-        Proxy["proxy.ts<br/>(updateSession)"]
-        RSC["Server Components<br/>(dashboards)"]
-        SA["Server Actions<br/>(app/actions/*)"]
-        RH["Route Handlers<br/>/api/cron/*"]
-        FXL["lib/fx/exchange-rate.ts<br/>getTodayExchangeRate()"]
+    subgraph Amplify["AWS Amplify app (environments: preview, production)"]
+        subgraph Host["Hosting: Next.js compute (Node 24)"]
+            Proxy["proxy.ts<br/>(updateSession)"]
+            RSC["Server Components<br/>(dashboards)"]
+            SA["Server Actions<br/>(app/actions/*)"]
+            RH["Route Handlers<br/>/api/cron/*"]
+            FXL["lib/fx/exchange-rate.ts<br/>getTodayExchangeRate()"]
+        end
+
+        subgraph Backend["Backend branch (own database, users, key and URL)"]
+            Auth["Auth (Better Auth)"]
+            API["Data API<br/>(PostgREST-compatible)"]
+            PG[("PostgreSQL 17<br/>RLS, triggers, RPCs")]
+        end
     end
 
-    subgraph Supabase["Supabase"]
-        Auth["Auth"]
-        PG[("Postgres + RLS<br/>triggers + RPCs")]
-        ST[("Storage<br/>service-qrs<br/>payment-receipts")]
-    end
-
+    S3[("S3 bucket<br/>service-qrs/<br/>payment-receipts/")]
     FX["Cucu BCB API<br/>apibcb.cucu.bo"]
-    Cron["Vercel Cron"]
+    Cron["GitHub Actions<br/>daily-cron.yml"]
 
     Browser --> Proxy
     Proxy --> RSC
     Proxy --> SA
-    Proxy -. "getClaims()" .-> Auth
+    Proxy -. "getUser() (only with a session cookie)" .-> Auth
     Proxy -. "/api/cron/* skips the session" .-> RH
-    RSC -->|"publishable key + session"| PG
-    RSC -->|"signed URLs"| ST
-    SA -->|"publishable key + session"| PG
-    SA -->|"uploads"| ST
-    SA -. "receipt cleanup (service role)" .-> ST
+    Browser -->|"sign-in, sign-up, reset (SDK)"| Auth
+    RSC -->|"publishable key + user JWT"| API
+    SA -->|"publishable key + user JWT"| API
+    API --> PG
+    RSC -->|"presigned GET after an RLS read"| S3
+    SA -->|"PutObject / DeleteObject (server side)"| S3
     RSC --> FXL
-    Browser -->|"OAuth / email"| Auth
     Cron -->|"GET + Bearer CRON_SECRET"| RH
     RH --> FXL
-    RH -->|"generate_billing_records (service role)"| PG
-    FXL -->|"exchange_rates, fx_fetch_log (service role)"| PG
+    RH -->|"generate_billing_records (service_role, SigV4)"| API
+    FXL -->|"exchange_rates, fx_fetch_log (service_role, SigV4)"| API
     FXL --> FX
 ```
 
-## 2. Supabase client rules
+## 2. Backend client rules
 
-There are three clients. Each one has its own file, key and usage restrictions.
+The SDK is `@aws-amplifygen3/backend-client-js` (data API and auth) with `@aws-amplifygen3/auth-js` (server session helpers). The data API client re-exports `@supabase/postgrest-js`, so `from(...)`, `rpc(...)` and the query builder behave as before. There are three clients, each in its own file.
 
-| File | Factory | Key | Where it is used | Prohibitions |
+| File | Factory | Credentials | Where it is used | Prohibitions |
 | --- | --- | --- | --- | --- |
-| `lib/supabase/client.ts` | `createClient()` (module-level browser singleton, created lazily, `createBrowserClient`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Client Components (login, sign-up and logout forms). | Do not use it on the server. Do not query sensitive data from the browser if a Server Action can handle it. |
-| `lib/supabase/server.ts` | `await createClient()` (async per-request factory, uses `await cookies()`) | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + session cookies | Server Components, Server Actions and Route Handlers that act on behalf of the user. All dashboard reads. | Do not store it in a global variable or reuse it across requests. Create a new one on every call. |
-| `lib/supabase/admin.ts` | `getAdminClient()` (lazy server singleton) | `SUPABASE_SERVICE_ROLE_KEY` | `/api/cron/*`, the exchange rate module `lib/fx/exchange-rate.ts` (the only table access it makes is `exchange_rates` and `fx_fetch_log`) and the receipt cleanup in `app/actions/payments.ts`. | Never import it from client code (`import 'server-only'`). Never use it to read data on behalf of a user. The one user-triggered use is deleting obsolete receipt objects, and only after the code verified that the path is inside the caller's own folder. It does not persist the session. This key **bypasses RLS**. |
+| `lib/backend/client.ts` | `createClient()` (browser singleton, created lazily) with `sessionStore: "cookie"` and `locale: "es"` | `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, inlined by `env` in `next.config.ts` | Client Components: login, sign-up, forgot and update password, logout, `BackendAuthBootstrap`. | Do not use it on the server. Do not query sensitive data from the browser if a Server Action can do it. |
+| `lib/backend/server.ts` | `await createClient()` (per request, memoized with React `cache`) and `await getUser()` | Publishable key plus the user's JWT (`webTokenProvider`), minted from the session cookie on first use | Server Components, Server Actions and Route Handlers that act for the user. All dashboard reads. | Never keep it in a global variable. It has no `.auth` on purpose (its type omits it): read the user with `getUser()`. |
+| `lib/backend/admin.ts` | `getAdminClient()` (lazy server singleton) | No key. Every request is SigV4-signed with the runtime's AWS credentials (`defaultChainCredentialsProvider`) | `/api/cron/*` and `lib/fx/exchange-rate.ts` (tables `exchange_rates` and `fx_fetch_log`, and the `generate_billing_records` RPC). | `import 'server-only'`. Never use it to read data for a user. It **bypasses RLS**. |
 
 Notes:
 
-- The browser and user actions always go through RLS. The admin client exists for the system.
-- `proxy.ts` creates its own client inside `updateSession()` (see section 3).
-- The `SUPABASE_SERVICE_ROLE_KEY` key does not have the `NEXT_PUBLIC_` prefix, so Next.js does not expose it to the client bundle.
+- **Session.** The deployed backend is on another host than the site, so the SDK runs in token mode. With `sessionStore: "cookie"` the browser keeps the session in a first-party cookie (`__Host-<storageKey>.session`) that the server can read. The cookie is written by script and is not HTTP-only, so any script on the site could read it. Against the local backend (same host name, other port) the SDK uses the backend's own HTTP-only cookie instead, and the same server code works.
+- **Tokens.** The JWT lasts 15 minutes and the session 7 days. The app stores no token. `createClient()` on the server fetches the JWT once per request, lazily.
+- **`getUser()`** calls `createServerAuth(...).getUser()`, the server-authoritative read. `requireUser()` (`lib/auth.ts`) wraps it, redirects to `/auth/login?next=...` when there is no user, and returns `{ supabase, user }`. The variable is still called `supabase` in call sites (a rename is pending). `user.id` is `text`.
+- **`await connection()`** runs first inside the server session helper. Under Cache Components and Partial Prefetching the SDK calls `Date.now()`, and without `connection()` Next logs "unstable value `Date.now()` while prerendering" for every page that reads the user.
+- **Admin credentials.** On Amplify the environment's execution role signs the requests. In the default scoped permission mode the deployment's session policy already allows `amplifygen3:Connect` on the environment's branches. A role of your own needs `amplifygen3:Connect` and `signin:CreateOAuth2Token` ([Permissions for your app](https://docs.aws.amazon.com/amplify/latest/userguide/add-IAM-roles.html)). On a computer you need AWS credentials with `amplifygen3:Connect` and `AWS_REGION` set, otherwise signing fails with `Cannot determine the SigV4 signing region`. `AWS_REGION` is a reserved name that Amplify sets itself.
+- **Authentication flows.**
+  - *Sign-up.* `signUp.email({ email, password, name, callbackURL })`. The form asks for the password twice. Email verification is required (`requireEmailVerification` in `amplify.jsonc`), so there is no session after sign-up. The emailed link verifies the address and opens `/auth/login?next=...&notice=verified` (it does not sign the user in). The emails are in Spanish (`locale: "es"`).
+  - *Login.* `signIn.email`, then `rpc("ensure_profile")`, then `router.push(next)`. An unverified user gets `EMAIL_NOT_VERIFIED` and the backend sends a new link. Messages come from `authErrorMessage()` (`lib/backend/errors.ts`), never from the backend text.
+  - *Google.* `signIn.social({ provider: "google", callbackURL: "/auth/callback?next=..." })`, then `location.assign(data.url)`. The backend returns the browser to the **root of the site** with `?amplifygen3_code=...`. The client created by `BackendAuthBootstrap` (in `app/layout.tsx`) exchanges the code, then opens the callback URL. `/auth/callback` checks the session on the server, calls `ensure_profile` and redirects to `next` (validated with `safeNext`), or to `/auth/error`.
+  - *Password reset.* `requestPasswordReset({ email, redirectTo: "/auth/update-password" })`. The link arrives at `/auth/update-password?token=...` and `resetPassword({ token, newPassword })` ends every session, so the user signs in again (`/auth/login?notice=reset`).
+  - *Profile.* A migration cannot add a trigger on `auth."user"`, so `ensure_profile()` creates the `profiles` row. It runs after password login, in `/auth/callback` and before subscribing (`service_subscriptions.user_id` references `profiles`).
+  - The auth emails use the shared sender (about 100 emails per day per AWS account and Region, and it drops `example.com`-style test domains). Add a custom SMTP server (`platform.customEmail.smtp`) before real traffic.
 
 ## 3. proxy.ts
 
@@ -87,29 +106,34 @@ Since Next.js 16 the `middleware` file convention is deprecated and has been ren
 > "Proxy executes before routes are rendered. It's particularly useful for implementing custom server-side logic like authentication, logging, or handling redirects."
 > "Proxy defaults to using the Node.js runtime. The `runtime` config option is not available in Proxy files."
 
-The file lives in the project root (at the same level as `app/`), exports a `proxy` function (or `default`) and an optional `config.matcher`.
+The file lives in the project root (at the same level as `app/`), exports a `proxy` function (or `default`) and an optional `config.matcher`. On Amplify, `proxy.ts` needs Next.js 16.2 or later (the app uses 16.5), runs in its own compute function and has a 10 second limit.
 
 In this repository:
 
-- `proxy.ts` exports `proxy(request)`, which delegates to `updateSession()` from `lib/supabase/proxy.ts`.
-- `updateSession()` creates a Supabase client with the request cookies, calls `supabase.auth.getClaims()` to refresh the session and decides whether to redirect.
+- `proxy.ts` exports `proxy(request)`, which delegates to `updateSession()` from `lib/backend/proxy.ts`.
+- `updateSession()` first checks whether the request has a session cookie (`getSessionCookie`). Without one there is nothing to validate and no backend call is made. With one it calls `createServerAuth(...).getUser()` with a 5 second timeout, then applies the route rules.
+- **Cookie writes.** Reading the session can extend or end it. A Server Component cannot set cookies, so the proxy passes `setCookies` and copies the cookies onto the response, **only for page loads** (GET or HEAD without the `rsc`, `next-action` or prefetch headers). A background request that finishes after the user signed in or out would otherwise bring the old session back.
+- **Backend down.** If the backend does not answer (no status or 5xx) the request goes through and the page decides, instead of sending everybody to the login page.
 - The `matcher` excludes `_next/static`, `_next/image`, `favicon.ico` and the `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp` images. It still matches `/api/cron/*`.
-- **Cron exemption.** The first statement of `updateSession()` returns `NextResponse.next()` for any path that starts with `/api/cron/`. Vercel Cron sends no session, so without this the proxy would redirect the calls to `/auth/login`. The route handlers authenticate themselves with `CRON_SECRET` (`lib/cron.ts`).
-- No code may run between `createServerClient` and `getClaims()`. Removing `getClaims()` can log users out at random.
-- The `supabaseResponse` object must be returned as is so that the cookies stay in sync.
+- **Cron exemption.** `updateSession()` returns `NextResponse.next()` for any path that starts with `/api/cron/`. The GitHub Actions workflow sends no session. The route handlers authenticate themselves with `CRON_SECRET` (`lib/cron.ts`).
+- **Sign-in code exemption.** A request with `amplifygen3_code` in the query string is never redirected, so the client on the page can exchange the one-time code.
+- The proxy is a convenience, not the authorization. Pages and actions call `requireUser()` and RLS is the real barrier.
 
 Current access rules:
 
 | Route | Without a session | With a session |
 | --- | --- | --- |
-| `/auth/*` (login, sign-up, forgot-password, etc.) | Public | Redirects to `/dashboard`, except `/auth/callback`, `/auth/confirm` and `/auth/update-password`. |
+| `/auth/*` (login, sign-up, forgot-password, etc.) | Public | Redirects to `/dashboard`, except `/auth/callback` and `/auth/update-password`. |
 | `/join/[inviteCode]` | Public (group preview through the `get_group_by_invite` RPC) | Accessible. |
 | `/api/cron/*` | Skips the proxy. The handler answers `401` without the bearer secret. | Same. |
+| Any request with `amplifygen3_code` | Passes through. | Passes through. |
 | Any other route (including `/`) | Redirects to `/auth/login?next=<original route>` | Accessible. |
 
 ## 4. Data model
 
-Enums (created by `20261125000000_phase3_4_billing_fx.sql`):
+The schema is created by one migration, `migrations/20261210000000_initial_schema.sql` (the final state of the four Supabase migrations of phases 2 to 4). User ids are `text` (Better Auth ids) and reference `auth."user"(id)`.
+
+Enums:
 
 - `payment_status`: `PENDING`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`.
 - `subscription_status`: `ACTIVE`, `CANCELLED`.
@@ -117,49 +141,47 @@ Enums (created by `20261125000000_phase3_4_billing_fx.sql`):
 `group_members.role` is `text` with `CHECK (role in ('LEADER','MEMBER'))`. There is no `member_role` enum.
 
 ```mermaid
-%% Schema as defined by the migrations in supabase/migrations (Phases 2 to 4).
-%% auth_users stands for auth.users (managed by Supabase Auth).
+%% Schema as defined by migrations/20261210000000_initial_schema.sql (Amplify Gen 3, PostgreSQL 17).
+%% auth_user stands for auth."user" (managed by Amplify auth). Its id is text, not uuid.
 %% payment_records copies the exchange rate when the charge is created; there is no foreign key.
-%% payments is the Phase 2 provisional table, kept only for history (DEPRECATED).
+%% qr_image_path and receipt_path hold S3 keys of the single connected bucket.
 erDiagram
-    auth_users ||--|| profiles : "has profile"
-    auth_users ||--o{ groups : "owns (owner_id)"
-    auth_users ||--o{ group_members : "joins (user_id)"
+    auth_user ||--|| profiles : "has profile (ensure_profile)"
+    auth_user ||--o{ groups : "owns (owner_id)"
+    auth_user ||--o{ group_members : "joins (user_id)"
     groups ||--o{ group_members : "has members"
     groups ||--o{ group_services : "offers"
     group_services ||--o| service_credentials : "has vault"
     group_services ||--o{ service_subscriptions : "has seats"
     profiles ||--o{ service_subscriptions : "subscribes"
     service_subscriptions ||--o{ payment_records : "bills"
-    profiles ||--o{ payment_records : "reviews (reviewed_by)"
+    auth_user ||--o{ payment_records : "reviews (reviewed_by)"
     exchange_rates ||..o{ payment_records : "rate copied at creation (no FK)"
     exchange_rates ||..o| fx_fetch_log : "same rate_date (no FK)"
-    group_services ||--o{ payments : "DEPRECATED"
-    auth_users ||--o{ payments : "DEPRECATED"
 
-    auth_users {
-        uuid id PK "managed by Supabase Auth"
+    auth_user {
+        text id PK "Better Auth id, managed by Amplify"
     }
 
     profiles {
-        uuid id PK, FK "auth.users.id ON DELETE CASCADE"
+        text id PK, FK "auth.user.id ON DELETE CASCADE"
+        text email "NOT NULL, default empty"
         text full_name
-        text email "added by 20261124000001"
-        text avatar_url "added by 20261124000001"
+        text avatar_url
         text whatsapp_phone "E.164 CHECK, nullable, no UI yet"
     }
 
     groups {
         uuid id PK
         text name
-        uuid owner_id FK "auth.users.id"
-        text invite_code UK
+        text owner_id FK "auth.user.id, default auth.uid()"
+        text invite_code UK "12 hex chars"
         timestamptz created_at
     }
 
     group_members {
         uuid group_id PK, FK "groups.id ON DELETE CASCADE"
-        uuid user_id PK, FK "auth.users.id"
+        text user_id PK, FK "auth.user.id ON DELETE CASCADE"
         text role "CHECK LEADER or MEMBER"
         timestamptz joined_at
     }
@@ -170,8 +192,8 @@ erDiagram
         text name
         numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
         int max_seats "CHECK > 0"
-        int billing_day "CHECK 1..28 (NOT VALID)"
-        text qr_image_path "bucket service-qrs"
+        int billing_day "CHECK 1..28"
+        text qr_image_path "S3 key service-qrs/..."
         boolean is_active "default true"
         timestamptz created_at
     }
@@ -187,7 +209,7 @@ erDiagram
     service_subscriptions {
         uuid id PK
         uuid service_id FK "group_services.id ON DELETE CASCADE"
-        uuid user_id FK "profiles.id ON DELETE CASCADE"
+        text user_id FK "profiles.id ON DELETE CASCADE"
         subscription_status status "ACTIVE or CANCELLED"
         timestamptz joined_at
         timestamptz cancelled_at
@@ -203,9 +225,9 @@ erDiagram
         numeric amount_bob "numeric(12,2), frozen"
         date rate_date "day of the rate, NULL if hard-coded"
         payment_status status "default PENDING"
-        text receipt_path "bucket payment-receipts"
+        text receipt_path "S3 key payment-receipts/..."
         timestamptz submitted_at
-        uuid reviewed_by FK "profiles.id ON DELETE SET NULL"
+        text reviewed_by FK "auth.user.id ON DELETE SET NULL"
         timestamptz reviewed_at
         text rejection_reason "max 300 chars"
         boolean needs_reminder "set by the billing cron"
@@ -231,49 +253,38 @@ erDiagram
         boolean success "NULL while in progress"
         text error
     }
-
-    payments {
-        uuid id PK
-        uuid service_id FK "group_services.id"
-        uuid user_id FK "auth.users.id"
-        date period
-        text status "PENDING, APPROVED or REJECTED"
-        timestamptz created_at
-    }
 ```
 
 Source: [`diagrams/er-diagram.mmd`](./diagrams/er-diagram.mmd).
 
 ### Tables
 
-**`profiles`**. One row per `auth.users` user.
-`id` (PK, FK to `auth.users.id`, `ON DELETE CASCADE`), `full_name`, `email`, `avatar_url`, `whatsapp_phone` (nullable, `CHECK` `^\+[1-9][0-9]{7,14}$`, E.164, used for `wa.me` links). `email` and `avatar_url` are added by `20261124000001`. The `handle_new_user` trigger on `auth.users` creates the row. There is no `created_at` or `updated_at`. No screen edits `whatsapp_phone` yet (US-03).
+**`profiles`**. One row per `auth."user"` user, created by `ensure_profile()`.
+`id` (`text`, PK, FK to `auth."user".id`, `ON DELETE CASCADE`), `email` (not null), `full_name`, `avatar_url`, `whatsapp_phone` (nullable, `CHECK` `^\+[1-9][0-9]{7,14}$`, E.164, used for `wa.me` links). Name and email come from the JWT claims. There is no `created_at` or `updated_at`. No screen edits `whatsapp_phone` yet (US-03).
 
 **`groups`**. A group with an owner.
-`id` (PK), `name`, `owner_id` (FK to `auth.users.id`), `invite_code` (unique, default 12 hex characters), `created_at`.
+`id` (PK), `name`, `owner_id` (`text`, FK to `auth."user".id`, default `auth.uid()`), `invite_code` (unique, default 12 random hex characters, no extension needed), `created_at`.
 
 **`group_members`**. Membership of users in groups.
-`group_id` (FK to `groups`, `ON DELETE CASCADE`), `user_id` (FK to `auth.users`), `role`, `joined_at`. Composite PK `(group_id, user_id)`. A trigger on `groups` inserts the owner as `LEADER` after every `INSERT`. An `AFTER DELETE` trigger cancels the departing member's subscriptions (see section 5).
+`group_id` (FK to `groups`, `ON DELETE CASCADE`), `user_id` (`text`, FK to `auth."user"`), `role`, `joined_at`. Composite PK `(group_id, user_id)`. A trigger on `groups` inserts the owner as `LEADER` after every `INSERT`. An `AFTER DELETE` trigger cancels the departing member's subscriptions (see section 5).
 
 **`group_services`**. A shared service within a group.
-`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`int`, `CHECK` between 1 and 28, `NOT VALID`), `qr_image_path` (bucket `service-qrs`), `is_active` (`boolean`, default `true`, added in Phase 3), `created_at`. An inactive service accepts no new subscriptions and gets no new charges.
+`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`int`, `CHECK` between 1 and 28, a normal validated constraint), `qr_image_path` (S3 key `service-qrs/{group_id}/{uuid}.{ext}`), `is_active` (`boolean`, default `true`), `created_at`. An inactive service accepts no new subscriptions and gets no new charges.
 
 **`service_credentials`**. Service credentials, 1:1 relationship.
 `service_id` (PK and FK to `group_services`, `ON DELETE CASCADE`), `account_email`, `account_password`, `invite_link`, `extra_instructions`. There is no `updated_at`. Passwords are stored in plain text (see [Security](#10-security)).
 
 **`service_subscriptions`**. A seat that a Member takes in a service.
-`id`, `service_id` (`ON DELETE CASCADE`), `user_id` (FK to `profiles`, `ON DELETE CASCADE`), `status` (`subscription_status`, default `ACTIVE`), `joined_at`, `cancelled_at`. Partial unique index `(service_id, user_id) WHERE status = 'ACTIVE'`, plus indexes on `user_id` and `service_id`. A `CANCELLED` row is history: leaving and joining again creates a new row.
+`id`, `service_id` (`ON DELETE CASCADE`), `user_id` (`text`, FK to **`profiles`**, `ON DELETE CASCADE`), `status` (`subscription_status`, default `ACTIVE`), `joined_at`, `cancelled_at`. The FK targets `profiles` (not `auth."user"`) because `lib/billing/queries.ts` embeds `profiles(...)` through this relationship and PostgREST embeds follow foreign keys. Partial unique index `(service_id, user_id) WHERE status = 'ACTIVE'`, plus indexes on `user_id` and `service_id`. A `CANCELLED` row is history: leaving and joining again creates a new row.
 
 **`payment_records`**. One charge per subscription and billing period.
-`id`, `subscription_id` (`ON DELETE CASCADE`), `period_start`, `due_date`, `amount_usd` (`numeric(10,2)`, `CHECK > 0`), `exchange_rate_applied` (`numeric(12,4)`, `CHECK > 0`), `amount_bob` (`numeric(12,2)`), `rate_date` (day of the rate used, `NULL` when the hard-coded fallback was used), `status` (`payment_status`, default `PENDING`), `receipt_path`, `submitted_at`, `reviewed_by` (FK to `profiles`, `ON DELETE SET NULL`), `reviewed_at`, `rejection_reason` (`CHECK` length ≤ 300), `needs_reminder` (default `false`), `last_reminded_at`, `created_at`. Constraint `UNIQUE(subscription_id, period_start)`. `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start` and `due_date` are immutable for end users: the BOB amount is **locked at creation**, even if the rate or the service price changes later.
+`id`, `subscription_id` (`ON DELETE CASCADE`), `period_start`, `due_date`, `amount_usd` (`numeric(10,2)`, `CHECK > 0`), `exchange_rate_applied` (`numeric(12,4)`, `CHECK > 0`), `amount_bob` (`numeric(12,2)`), `rate_date` (day of the rate used, `NULL` when the hard-coded fallback was used), `status` (`payment_status`, default `PENDING`), `receipt_path` (S3 key `payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}`), `submitted_at`, `reviewed_by` (`text`, FK to `auth."user"`, `ON DELETE SET NULL`), `reviewed_at`, `rejection_reason` (`CHECK` length ≤ 300), `needs_reminder` (default `false`), `last_reminded_at`, `created_at`. Constraint `UNIQUE(subscription_id, period_start)`. `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start` and `due_date` are immutable for end users: the BOB amount is **locked at creation**, even if the rate or the service price changes later.
 
 **`exchange_rates`**. One row per base, target and La Paz day.
-`id` (`bigint` identity), `base` (default `'USD'`), `target` (default `'BOB'`), `rate` (`numeric(12,4)`), `fetched_at`, `rate_date` (`NOT NULL`, default today in La Paz), `effective_date` (the date the provider says the rate applies from), `source` (`'bcb'` for rows written by the app), `is_fallback` (default `false`). Unique index `(base, target, rate_date)`. When the migration added `rate_date` to an existing cache it kept only the latest row per day.
+`id` (`bigint` identity), `base` (default `'USD'`), `target` (default `'BOB'`), `rate` (`numeric(12,4)`), `fetched_at`, `rate_date` (`NOT NULL`, default today in La Paz), `effective_date` (the date the provider says the rate applies from), `source` (`'bcb'` for rows written by the app), `is_fallback` (default `false`). Unique constraint `(base, target, rate_date)`.
 
 **`fx_fetch_log`**. The claim of the daily provider call.
-`rate_date` (PK), `attempted_at`, `success` (`NULL` while in progress), `error`. RLS enabled, no policies, all privileges revoked except for `service_role`.
-
-**`payments`**. The Phase 2 provisional table. **Deprecated** (`COMMENT ON TABLE`), no code reads it, and the policy that depended on it was dropped. It stays so no data is lost.
+`rate_date` (PK), `attempted_at`, `success` (`NULL` while in progress), `error`. RLS enabled, no policies, granted only to `service_role`.
 
 ### Current billing period
 
@@ -285,14 +296,22 @@ Changing `billing_day` moves the start of the current period, so a record of the
 
 ## 5. RLS, functions and triggers
 
-All tables in the `public` schema have RLS enabled. `anon` has no access to the Phase 3 and 4 tables.
+All tables in the `public` schema have RLS enabled and nothing is granted by default on Amplify: the migration grants every table and function explicitly. `anon` has no table access at all.
+
+### Privileges
+
+- `authenticated` gets only the operations the policies cover: `profiles` select and `update (full_name, avatar_url, whatsapp_phone)` (not `email`), `groups` select, insert, delete and `update (name)` (not `owner_id` or `invite_code`), `group_members` select and delete, `group_services` and `service_credentials` full CRUD, `exchange_rates` select, `service_subscriptions` select and insert, `payment_records` select and update.
+- `service_role` gets all privileges on every table. It bypasses RLS.
+- `fx_fetch_log` is granted to `service_role` only. `aws amplifygen3 local db lint` reports it as `no_api_grant` (neither `anon` nor `authenticated` can reach it). That is intended.
+- Functions: `EXECUTE` is revoked from `public`, `anon`, `authenticated` and `service_role`, then granted case by case (table below). Trigger functions have no `EXECUTE` grant for any API role.
 
 ### Functions
 
-All are `SECURITY DEFINER` with `set search_path = ''` unless noted. `EXECUTE` is revoked from `public` and `anon` and granted only where the table says so.
+All are `SECURITY DEFINER` with `set search_path = ''` unless noted.
 
 | Function | Kind | Who can call it | What it does |
 | --- | --- | --- | --- |
+| `ensure_profile()` | RPC | authenticated | Creates or completes the caller's `profiles` row from the JWT claims (`email`, `name`). Idempotent. A migration cannot add a trigger on `auth."user"`, so the app calls it after sign-in. |
 | `is_group_member(group_id)` | helper | authenticated | `auth.uid()` is a Member of the group. |
 | `is_group_leader(group_id)` | helper | authenticated | `auth.uid()` is the `LEADER` of the group. |
 | `shares_group_with(user_id)` | helper | authenticated | `auth.uid()` and `user_id` share a group. Used by the `profiles` read policy. |
@@ -308,81 +327,60 @@ All are `SECURITY DEFINER` with `set search_path = ''` unless noted. `EXECUTE` i
 | `generate_billing_records(today, rate, rate_date)` | RPC | service_role only | See [billing cycle](#billing-cycle). |
 | `get_my_dashboard_summary()` | RPC (`SECURITY INVOKER`) | authenticated | One row per group of the caller, see below. |
 
+The RLS helpers are in `public` and callable through the data API (`/rest/rpc/<name>`). They only answer about the caller's own memberships. Moving them to a private schema is a possible hardening.
+
 `get_my_dashboard_summary()` returns `group_id`, `group_name`, `role`, `services_count` (active services only), `pending_reviews` (leader: `UNDER_REVIEW` records of any period), `expected_usd`, `expected_bob`, `collected_bob`, `unpaid_count` (leader: current-period records of `ACTIVE` subscriptions, plus `APPROVED` ones of cancelled subscriptions; unpaid means `PENDING` or `REJECTED`) and `my_pending_count` (the caller's current-period `PENDING` or `REJECTED` records). The leader-only fields are 0 for members.
 
 ### Triggers
 
 | Trigger | Table and event | Function | Effect |
 | --- | --- | --- | --- |
-| `on_auth_user_created` | `auth.users`, after insert | `handle_new_user` | Creates the `profiles` row. |
 | `on_group_created` | `groups`, after insert | `handle_new_group` | Inserts the owner as `LEADER`. |
 | `enforce_seat_limit` | `service_subscriptions`, before insert | `enforce_seat_limit` | Locks the service row (`FOR UPDATE`), counts `ACTIVE` subscriptions and raises `SEATS_FULL` when `max_seats` is reached. Serializes concurrent subscribers. |
 | `on_subscription_created` | `service_subscriptions`, after insert | `handle_new_subscription` | Inserts the `PENDING` record of the current period with the service price and today's rate (or the latest stored one, or 6.96 when the cache is empty). `due_date` is the later of `period_start` and today. |
 | `enforce_payment_transition` | `payment_records`, before update | `enforce_payment_transition` | Validates the change, see below. |
 | `on_member_removed` | `group_members`, after delete | `handle_member_removed` | Cancels the member's `ACTIVE` subscriptions to the group's services (`CANCELLED`, `cancelled_at = now()`), which frees the seats, and deletes their receipt-less `PENDING` records. Runs when a member leaves, when the leader removes a member and in the cascades of deleting a group or a user. |
 
+There is no trigger on `auth."user"` (the old `on_auth_user_created`): Amplify refuses it with `permission denied for table user`.
+
 ### Trigger `enforce_payment_transition`
 
-RLS does not restrict columns, so an allowed `UPDATE` could change any field. For end users (`auth.uid()` not null) the trigger:
+RLS does not restrict columns, so an allowed `UPDATE` could change any field. For end users the trigger:
 
 - Rejects any change to `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start`, `due_date`, `subscription_id` and `created_at` (`INVALID_TRANSITION`).
 - **Leader** (also a leader who subscribed to their own service): may not touch `receipt_path` or `submitted_at`. Without a status change only `needs_reminder` and `last_reminded_at` may change. Allowed transitions: `UNDER_REVIEW → APPROVED|REJECTED` and `PENDING → APPROVED` (cash payment). `REJECTED` needs a trimmed `rejection_reason` of 1 to 300 characters, `APPROVED` clears it. It sets `reviewed_by` and `reviewed_at`.
-- **Subscriber** (owner of an `ACTIVE` subscription): only `PENDING|REJECTED → UNDER_REVIEW`, with a `receipt_path` equal to `{group_id}/{service_id}/{user_id}/{file}` (one file segment). It cannot change the review fields or the reminder fields. It sets `submitted_at` and clears `rejection_reason`.
+- **Subscriber** (owner of an `ACTIVE` subscription): only `PENDING|REJECTED → UNDER_REVIEW`, with a `receipt_path` equal to `payment-receipts/{group_id}/{service_id}/{user_id}/{file}` (one file segment). It cannot change the review fields or the reminder fields. It sets `submitted_at` and clears `rejection_reason`.
 - Anything else raises `INVALID_TRANSITION`.
-- With `auth.uid()` null (service role, crons, SQL editor) every change is allowed.
+- Everything is allowed without an end user: migrations (`auth.uid()` is null) and `service_role` requests. **A `service_role` request does not have a null `auth.uid()` on Amplify**: the data API sets a placeholder subject (`local-service-role` on the local backend). The trigger therefore also checks the `role` claim (`auth.jwt()->>'role'`, then `current_setting('role')`). Relying on a null uid made `generate_billing_records` fail with `INVALID_TRANSITION` during testing.
 
 ### Policies per table
 
 | Table | Rule |
 | --- | --- |
-| `profiles` | Each user reads and updates their own row. They read the profiles of people who share a group (this includes `whatsapp_phone`). |
-| `groups`, `group_members`, `group_services` | `SELECT` if `is_group_member`. `INSERT`, `UPDATE` and `DELETE` on services only if `is_group_leader`. Joining happens through the join RPC. A Member deletes their own `MEMBER` row, the Leader deletes `MEMBER` rows of the group. |
+| `profiles` | Each user reads and updates their own row (only `full_name`, `avatar_url`, `whatsapp_phone`). They read the profiles of people who share a group (this includes `whatsapp_phone`). No `INSERT` policy: rows come from `ensure_profile()`. |
+| `groups`, `group_members`, `group_services` | `SELECT` if `is_group_member` (`groups` also if the caller is the owner). `INSERT` on `groups` only with `owner_id = auth.uid()`. `INSERT`, `UPDATE` and `DELETE` on services only if `is_group_leader`. Joining happens through the join RPC. A Member deletes their own `MEMBER` row, the Leader deletes `MEMBER` rows of the group. Update policies have both `USING` and `WITH CHECK`. |
 | `service_subscriptions` | `SELECT` own rows or, as the group's Leader, all rows of the group. `INSERT` own row with `status = 'ACTIVE'` on an active service of a group the caller belongs to. No `UPDATE` or `DELETE` grant: cancelling goes through the RPC and the member-removal trigger. |
 | `payment_records` | `SELECT` and `UPDATE` for the subscription's owner and for the group's Leader. What an update may change is decided by `enforce_payment_transition`. No `INSERT` or `DELETE` grant: rows come from the subscription trigger and `generate_billing_records()`. |
 | `service_credentials` | `SELECT` if `is_group_leader` or `has_approved_payment(service_id)`. `INSERT`, `UPDATE` and `DELETE` only for the Leader. The group service must be visible to the caller, so a user who left the group loses access. |
-| `exchange_rates` | `SELECT` for `authenticated`. No write policy: writes only with the service role. |
-| `fx_fetch_log` | No policies, service role only. |
-| `payments` (deprecated) | The old read policy is untouched; the table is unused. |
+| `exchange_rates` | `SELECT` for `authenticated` (public reference data). No write grant: writes only with `service_role`. |
+| `fx_fetch_log` | No policies, `service_role` only. |
 
-### Existing migration and differences from the target schema
+### Migrations
 
-`supabase/migrations/` contains four files, applied in this order:
+`migrations/` is the only place where the schema changes. Amplify applies the files of a deployment in name order, each in its own transaction, before it builds the site ([Tables and migrations](https://docs.aws.amazon.com/amplify/latest/userguide/backend-data.html)).
 
-| Migration | Purpose |
-| --- | --- |
-| `20261123000000_phase2_groups_services.sql` | Phase 2 draft: tables, helpers, policies, `service-qrs`. Written with assumptions about the remote schema. |
-| `20261124000000_phase2_rls_hardening.sql` | Phase 2 hardening (below). |
-| `20261124000001_fix_handle_new_user_trigger.sql` | Adds `profiles.email` and `avatar_url` and rewrites `handle_new_user`, which broke every sign-up. |
-| `20261125000000_phase3_4_billing_fx.sql` | Phases 3 and 4 (below). Self-contained, idempotent and pasteable into the Supabase SQL Editor after the three earlier ones. |
-
-Known problems that remain:
-
-- **Fresh `supabase db reset`.** The backfill at the end of the first migration inserts `profiles.email`, but that migration creates `profiles` without it (`create table if not exists profiles (id, full_name)`). On a database that has no `profiles` table yet, the statement fails. The remote has the column, which is why it was never noticed. The fix is a new migration or an edit before the first deploy of a clean database.
-- `owner_id` and `group_members.user_id` reference `auth.users`, not `profiles`.
-- `group_members.role` is `text`, not an enum.
-- The first migration still contains a `DO` block that drops all policies of 7 tables before recreating them. It is only safe because it runs before the others.
-- No `supabase/config.toml`. The files in `supabase/.temp/` (including `linked-project.json` with the project ref and organization) are still tracked in git: `.gitignore` lists them, but they were committed earlier and ignoring does not untrack them.
-
-### Phase 2 hardening migration
-
-`supabase/migrations/20261124000000_phase2_rls_hardening.sql` is idempotent and runs in one transaction. It has not been applied to the remote project.
-
-- **Helpers.** Recreates `is_group_member` and `is_group_leader` with `search_path = ''`, adds `shares_group_with`, and sets `EXECUTE`.
-- **`group_members.role`.** Adds `CHECK (role in ('LEADER','MEMBER'))` when the column is `text`.
-- **`profiles`.** Replaces the `using (true)` read policy with `id = auth.uid() or shares_group_with(id)`. Updating one's own row is allowed.
-- **`group_members`.** Clients cannot `INSERT` or `UPDATE`. `SELECT` for group Members. `DELETE` of one's own `MEMBER` row and, for the Leader, of `MEMBER` rows of the group.
-- **RPCs.** `get_group_by_invite` (format `^[A-Za-z0-9_-]{4,64}$`, same as `isValidInviteCode`), `join_group_by_invite` (`invalid_invite_code` `P0002`, `not_authenticated` `28000`) and `create_group_service`.
-- **`group_services` constraints.** `billing_day` 1..28 as `NOT VALID`. After fixing rows with 29 to 31, run `alter table public.group_services validate constraint group_services_billing_day_range;`.
-- **Storage `service-qrs`.** Private, 5 MB, png/jpeg/webp. Only `service-qrs` policies are replaced.
-- **Indexes** on `group_members(user_id)` and `group_services(group_id)`.
-
-### Phase 3-4 billing and FX migration
-
-`supabase/migrations/20261125000000_phase3_4_billing_fx.sql` (see its header for the numbered sections). It creates the enums, `profiles.whatsapp_phone`, `group_services.is_active`, the new `exchange_rates` columns and unique index, `fx_fetch_log`, the helpers, `service_subscriptions`, `payment_records`, every function and trigger of section 5, the `service_credentials` policies, the `payment-receipts` bucket and its policies. It deletes duplicate `exchange_rates` rows per `(base, target, rate_date)` (cache rows only) and drops any policy on `service_credentials` that still reads the old `payments` table.
+- **Naming.** `<14-digit UTC timestamp>_<description>.sql`, created with `aws amplifygen3 local migration create --description "..."`. A `.sql` file without that name makes the deployment fail.
+- **Never edit an applied file.** The backend records each file with its checksum, and an edit fails the next deployment with `checksum_mismatch`. Write a new migration. A new file must sort after every applied file, otherwise the deployment fails with `out of order` (rename an unapplied file to a later timestamp after a Git merge).
+- **No `COMMIT`** inside a file. A failed file is rolled back, the files before it stay applied and the site keeps serving the previous deployment.
+- **Destructive SQL runs without a prompt** (`drop table`, `drop column`, `truncate`, column type changes), also in `production`. Take `aws amplifygen3 db dump` first.
+- **Reserved.** A migration cannot create or change objects in `auth`, and cannot create schemas named `amplify`, `auth`, `extensions`, `storage` or `realtime`. `pg_cron` is not available, and only 26 extensions are allowed (`pgcrypto` and `uuid-ossp` among them). The schema needs none: `gen_random_uuid()` is built in.
+- **Limits.** Data API statement timeouts are 3 s for `anon`, 8 s for `authenticated` and 120 s for `service_role`. A read returns at most 1,000 rows.
+- **Local check.** `aws amplifygen3 local run` applies the migrations to a local backend in Docker, `aws amplifygen3 local db lint` audits grants, RLS and `search_path`, and `aws amplifygen3 local reset` replays them. The schema had only the intended `no_api_grant` warning on `fx_fetch_log`.
+- **Types.** `aws amplifygen3 backend gen-types --env preview --output-file lib/backend/database.types.ts` writes a `Database` type. It has not been generated yet, so queries still use hand-written types.
 
 ### Billing cycle
 
-`generate_billing_records(p_today, p_rate, p_rate_date)` is called by `/api/cron/billing-cycle` with the service role. It has catch-up semantics:
+`generate_billing_records(p_today, p_rate, p_rate_date)` is called by `/api/cron/billing-cycle` as `service_role`. It has catch-up semantics:
 
 - Every `ACTIVE` subscription of an active service gets a `PENDING` record for the period that contains `p_today`, if it has none. A missed day is recovered by the next run.
 - `due_date` is the period start. `amount_bob = round(amount_usd × rate, 2)` with the rate rounded to 4 decimals.
@@ -391,23 +389,30 @@ Known problems that remain:
 
 ## 6. Storage
 
-Both buckets are **private**. Public URLs are never used: the server generates signed URLs (1 hour) with a single batched `createSignedUrls` call per bucket and view (`lib/storage.ts`).
+**Target design (not implemented yet).** One S3 bucket, connected to the Amplify app with the S3 integration (`aws amplifygen3 integration connect s3 --name storage --id <bucket> --env <env>`), which sets `BUCKET_NAME` and `BUCKET_REGION` and lets the server code call `GetObject`, `PutObject`, `DeleteObject` and `ListBucket` with the environment's role. Public access to the bucket is blocked and the browser never gets bucket credentials.
 
-| Bucket | Object path | Writes | Reads | Deletes |
+| Prefix | Key | Written by | Read by | Deleted by |
 | --- | --- | --- | --- | --- |
-| `service-qrs` | `{group_id}/{uuid}.{ext}` (legacy objects under `{user_id}/{groupId}-{uuid}.{ext}` stay readable) | The Leader of the group in the first path segment (insert, update) | Group Members, when a service of their group points to the object | The Leader of the group |
-| `payment-receipts` | `{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}` | A group Member, only in their own `user_id` folder (insert) | The owner (`user_id` in the path) and the group's Leader | Nobody through the API. The server removes replaced or failed uploads with the service role (`removeOwnReceipt` in `app/actions/payments.ts`), after checking that the path is `{group_id}/{service_id}/{caller}/{file}` of the verified record. |
+| `service-qrs/` | `service-qrs/{group_id}/{uuid}.{ext}` | The server, after checking that the caller leads the group (RLS write on `group_services`) | Group Members, through a presigned GET | The server (replaced or failed uploads) |
+| `payment-receipts/` | `payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}` | The server, after checking the record through RLS | The owner and the group's Leader, through a presigned GET | The server only, inside the owner's own prefix. Users cannot delete receipts. |
 
-`payment-receipts` is private, 5 MB, `image/png`, `image/jpeg` and `image/webp`. It has only an `INSERT` and a `SELECT` policy: no `UPDATE` and no `DELETE`, so a member cannot erase the evidence of a payment and the leader cannot delete a member's receipt. The policies check the folder segments with a `CASE` that avoids a uuid cast error on malformed paths.
+**Access is enforced in app code, not by the bucket.** The integration gives the server code access to every object, so every presign or upload is preceded by reading the owning row **through the caller's RLS client**:
 
-Server-side file validation (`checkImageFile` in `lib/validation.ts`, shared with the browser for early feedback):
+- Download: read `group_services.qr_image_path` or `payment_records.receipt_path` as the user. If the row comes back, presign a 1 hour GET for that key. If it does not, return nothing. This follows the pattern in [Amazon S3](https://docs.aws.amazon.com/amplify/latest/userguide/integrations-amazon-s3.html).
+- Upload: check the caller (owner of the record, leader of the group), validate the file (below), build the key from verified ids, `PutObject` from the server, then write the key into the row. The `enforce_payment_transition` trigger checks the receipt prefix. If the row update fails, delete the object.
+- Cleanup of obsolete receipts uses the server's own storage credentials after checking that the key is inside `payment-receipts/{group}/{service}/{caller}/` of the verified record (`removeOwnReceipt` in `app/actions/payments.ts`).
+
+**Today.** `lib/storage/index.ts` is the typed interface (`putObject`, `removeObjects`, `signUrls`, `qrObjectKey`, `receiptObjectKey`, `receiptFolder`) with a stub body: uploads and removals return `{ error: { message: "storage is not configured" } }` and `signUrls` logs and returns an empty map. The key builders are final, so the keys written to the database already match the trigger. Until the storage run, creating a service with a QR or uploading a receipt fails with the normal error message.
+
+Server-side file validation (`checkImageFile` in `lib/validation.ts`, shared with the browser for early feedback) stays as it was:
 
 - Allowed types: `image/png`, `image/jpeg`, `image/webp`.
 - Maximum size: 5 MB.
 - The real type is checked from the first bytes (PNG, JPEG or WebP signature), not only from the declared `file.type`.
 - The extension is derived from the detected type, not from the original file name.
 - If a step after the upload fails, the uploaded object is deleted so no orphans are left behind.
-- Server Actions accept bodies up to 6 MB (`experimental.serverActions.bodySizeLimit`).
+- Server Actions accept bodies up to 6 MB (`experimental.serverActions.bodySizeLimit`). Hosting compute has its own request limits (see Quotas).
+- The bucket can no longer enforce size or MIME type, so these checks are the only ones.
 
 ## 7. Exchange rate and crons
 
@@ -420,27 +425,33 @@ Server-side file validation (`checkImageFile` in `lib/validation.ts`, shared wit
 3. **Fetch.** The claim winner calls `GET https://apibcb.cucu.bo/api/v1/tc/oficial` (override with `FX_API_URL`; 5 second timeout; no cache). The payload is `{ "tc_oficial": { "valor": 11.97, "fecha": "2026-10-06" } }`. `valor` must be a finite number from 1 to 100 and `fecha` a real date. A valid answer is upserted (`rate_date` today, `effective_date` = `fecha`, `source` `'bcb'`, `is_fallback` `false`) and the claim is marked successful.
 4. **Fallback order** when the fetch fails or the claim is lost:
    1. the latest stored rate (`source: 'db-latest'`, `isFallback: true`), or today's row if another request stored it meanwhile (`source: 'db'`);
-   2. `FX_FALLBACK_RATE` (default 6.96), never stored (`source: 'fallback'`, `isFallback: true`). It is also used when `SUPABASE_SERVICE_ROLE_KEY` is missing.
+   2. `FX_FALLBACK_RATE` (default 6.96), never stored (`source: 'fallback'`, `isFallback: true`). It is also used when the admin client cannot be created (no `AMPLIFY_BACKEND_URL`).
 
-The official rate is informational. Payments use the rate frozen in each `payment_records` row.
+The official rate is informational. Payments use the rate frozen in each `payment_records` row. All database access of this module uses the SigV4 admin client, so it works only where AWS credentials exist (Amplify runtime, or a computer with credentials and `AWS_REGION`).
 
 ### Crons
 
-Vercel Cron calls app routes with `GET`. The schedules are in `vercel.json`, in UTC. Bolivia is UTC-4 (`America/La_Paz`) with no daylight saving time. One run per day is compatible with the Hobby plan (the run may happen at any time inside the scheduled hour).
+Amplify has no scheduler for the app and `pg_cron` is not allowed. The documented options are a Lambda invoked by EventBridge Scheduler, or running the job outside the backend and calling the data API ([Run a function on a schedule](https://docs.aws.amazon.com/amplify/latest/userguide/backend-lambda-schedule.html)). cupo.bo keeps its two route handlers and calls them from **GitHub Actions**. The workflow `.github/workflows/daily-cron.yml` (to be added in the FX and billing run) has two jobs and a `workflow_dispatch` trigger:
 
-```json
-{
-  "crons": [
-    { "path": "/api/cron/exchange-rate", "schedule": "30 4 * * *" },
-    { "path": "/api/cron/billing-cycle", "schedule": "0 5 * * *" }
-  ]
-}
+```yaml
+on:
+  schedule:
+    - cron: "30 4 * * *"   # exchange-rate
+    - cron: "0 5 * * *"    # billing-cycle
+  workflow_dispatch:
+# each job: curl --fail -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "$SITE_URL/api/cron/<name>"
 ```
 
 | Route | UTC schedule | Time in Bolivia | Purpose |
 | --- | --- | --- | --- |
 | `/api/cron/exchange-rate` | `30 4 * * *` | 00:30 | Makes sure today's rate is stored. |
 | `/api/cron/billing-cycle` | `0 5 * * *` | 01:00 | Creates the `PENDING` records of the current period and the reminder flags. |
+
+Properties of GitHub scheduled workflows that matter here:
+
+- A scheduled run can start late, especially at busy times such as the top of the hour, and a run can be skipped. The handlers are idempotent and billing catches up, so a late or missed run is recovered by the next one.
+- GitHub **disables scheduled workflows after 60 days without repository activity** in public repositories. Re-enable them in the Actions tab, or keep some activity. `workflow_dispatch` allows a manual run.
+- The workflow needs the secret `CRON_SECRET` (same value as in Amplify) and the site URL (a repository variable). A failed `curl --fail` marks the run as failed, which makes the `502` and `503` answers visible.
 
 Rules shared by both handlers (`lib/cron.ts`):
 
@@ -450,7 +461,7 @@ Rules shared by both handlers (`lib/cron.ts`):
 
 **`exchange-rate`**. Calls `getTodayExchangeRate()`. Responds with `{rate, rateDate, source}` and status `200`, or `502` whenever `isFallback` is true (a stale `db-latest` rate after a failed fetch, or the hard-coded fallback).
 
-**`billing-cycle`**. Calls `getTodayExchangeRate()`. If `source` is `'fallback'` (no real rate at all) it answers `503 {error: "no_exchange_rate"}` and creates nothing. A stale `db-latest` rate is accepted. Then it calls `generate_billing_records(today, rate, rateDate)` and answers `{today, rate, source, created, flagged}`, or `500 {error: "billing_failed"}`.
+**`billing-cycle`**. Calls `getTodayExchangeRate()`. If `source` is `'fallback'` (no real rate at all) it answers `503 {error: "no_exchange_rate"}` and creates nothing. A stale `db-latest` rate is accepted. Then it calls `generate_billing_records(today, rate, rateDate)` as `service_role` and answers `{today, rate, source, created, flagged}`, or `500 {error: "billing_failed"}`.
 
 **WhatsApp reminders.** There is no messaging API. The review queue builds `https://wa.me/<phone>?text=<encoded message>` with `buildWhatsAppReminderUrl()` (`lib/whatsapp.ts`). Without a valid E.164 `whatsapp_phone` the link is `https://wa.me/?text=...` and WhatsApp asks for the contact. The leader opens it in a new tab and presses send. Clicking calls `markReminderSentAction`, which sets `last_reminded_at`.
 
@@ -495,7 +506,7 @@ MemberGroupDashboard (server)             loadMemberData(): catalog, own subscri
 ├── ServiceCatalog (client)               "Unirme" / "Sin cupos" / "Suscrito" + "Salir" (ConfirmActionDialog)
 ├── SubscriptionPaymentCard (server)      one per ACTIVE subscription
 │   ├── PaymentStatusBadge, "Vencido" tag, rejection reason
-│   ├── QR image + "Descargar QR" (signed URL created with the download option)
+│   ├── QR image + "Descargar QR" (presigned URL with a download file name)
 │   ├── ReceiptUploadForm (client)        PENDING or REJECTED; client magic-byte check, preview
 │   └── CredentialsVaultCard (client)     data only when RLS returns a row; CopyButton per field
 └── PaymentHistoryTable (client)          own records, without the member column
@@ -505,11 +516,12 @@ Shared pieces: `PaymentStatusBadge` (text and icon, not only color), `PaymentHis
 
 Data layer:
 
-- `lib/billing/queries.ts` (`server-only`): `loadLeaderData` and `loadMemberData` run their queries in parallel with the user's session (RLS applies). Embedded selects bring member names, phone, service and credentials in one request. The history query is capped at 1000 rows.
+- `lib/billing/queries.ts` (`server-only`): `loadLeaderData` and `loadMemberData` run their queries in parallel with the user's session (RLS applies). Embedded selects bring member names, phone, service and credentials in one request. The history query is capped at 1000 rows, which is also the data API's hard limit per read.
 - `lib/billing/format.ts`: date text built from numeric parts and fixed Spanish month names, pinned to La Paz, so server render and hydration match. `lib/billing/types.ts`: serializable types for the client islands.
-- `lib/storage.ts`: batched signed URLs. `lib/site.ts`: `NEXT_PUBLIC_SITE_URL` or the request host, for the WhatsApp group link.
+- `lib/storage/`: signed URLs (stub until the storage run). `lib/site.ts`: `NEXT_PUBLIC_SITE_URL` or the request host, for the WhatsApp group link.
+- Limits to review in the dashboards run: an `authenticated` query must finish in 8 seconds, a read returns at most 1,000 rows (including embedded lists), and the proxy and server functions have 10 and 60 second limits.
 
-Freshness: the Server Actions call `revalidatePath` for `/dashboard` and the group page, so the list updates after each action. `FocusRefresh` calls `router.refresh()` when the window regains focus. There is no Realtime.
+Freshness: the Server Actions call `revalidatePath` for `/dashboard` and the group page, so the list updates after each action. `FocusRefresh` calls `router.refresh()` when the window regains focus. There is no Realtime (the Amplify client has none).
 
 ## 9. Diagrams
 
@@ -527,13 +539,14 @@ Source: [`payment-vault-sequence.mmd`](./diagrams/payment-vault-sequence.mmd).
 sequenceDiagram
     autonumber
     actor M as Member
-    participant A as App (Next.js)
-    participant DB as Supabase DB (RLS and triggers)
-    participant S as Storage payment-receipts
+    participant A as App (Next.js on Amplify)
+    participant DB as Amplify backend (data API, RLS and triggers)
+    participant S as S3 bucket (payment-receipts/ prefix)
     actor L as Leader
-    participant C as Billing cron
+    participant C as Billing cron (GitHub Actions)
 
     M->>A: Joins a service (subscribeToServiceAction)
+    A->>DB: rpc ensure_profile (idempotent)
     A->>DB: INSERT service_subscriptions (service_id, user_id)
     Note over DB: enforce_seat_limit locks the service row and raises SEATS_FULL when no seat is left
     Note over DB: handle_new_subscription inserts a PENDING payment_record with amount_usd, exchange_rate_applied and amount_bob frozen
@@ -541,28 +554,29 @@ sequenceDiagram
     A-->>M: Subscribed, current charge PENDING
 
     M->>A: Opens the group page
-    A->>DB: SELECT payment_records and service_credentials (embedded)
+    A->>DB: SELECT payment_records and service_credentials (as the user, RLS)
     DB-->>A: PENDING record, credentials hidden (0 rows)
-    A->>A: createSignedUrls for the leader QR (service-qrs, 1 h)
+    A->>A: Presign GET for the leader QR (service-qrs/ key read through RLS, 1 h)
     A-->>M: QR, amount in Bs. and vault locked
 
     M->>M: Pays with the bank app (outside the system)
     M->>A: submitPaymentReceiptAction(recordId, file)
+    A->>DB: SELECT the record as the user (RLS proves access)
     A->>A: Checks owner, status PENDING or REJECTED, not the leader, size and magic bytes
-    A->>S: upload {group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext
+    A->>S: PutObject payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext (server side)
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: enforce_payment_transition checks the path is inside the member folder
+    Note over DB: enforce_payment_transition checks the key is inside the member prefix
     alt The update fails
-        A->>S: remove the new object (service role, own folder only)
+        A->>S: DeleteObject the new key (own prefix only)
         A-->>M: Error message
     else The update succeeds and an older receipt exists
-        A->>S: remove the previous receipt (service role, own folder only)
+        A->>S: DeleteObject the previous key (own prefix only)
         A-->>M: Receipt under review
     end
 
     L->>A: Opens the group page
     A->>DB: SELECT payment_records of the group with member names
-    A->>A: createSignedUrls for the receipts (payment-receipts, 1 h)
+    A->>A: Presign GET for each receipt_path the leader can read (1 h)
     A-->>L: Review queue, UNDER_REVIEW first
 
     alt Approve a receipt
@@ -592,7 +606,8 @@ sequenceDiagram
         A-->>M: Vault locked
     end
 
-    C->>DB: generate_billing_records(today, rate, rate_date) once a day
+    C->>A: GET /api/cron/billing-cycle once a day (Bearer CRON_SECRET)
+    A->>DB: generate_billing_records(today, rate, rate_date) as service_role (SigV4)
     Note over DB: Inserts a PENDING record for each ACTIVE subscription whose current period has none
     M->>A: Opens the group page in the new period
     A->>DB: SELECT service_credentials
@@ -607,15 +622,15 @@ Source: [`exchange-rate-cron-sequence.mmd`](./diagrams/exchange-rate-cron-sequen
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Vercel Cron
+    participant C as GitHub Actions (daily-cron.yml)
     participant R as Route /api/cron/exchange-rate
     actor U as User
     participant P as Server Component
     participant F as getTodayExchangeRate
-    participant DB as Supabase DB (service role)
+    participant DB as Amplify backend (service_role, SigV4)
     participant API as Cucu BCB API
 
-    C->>R: GET at 04:30 UTC (Authorization Bearer CRON_SECRET)
+    C->>R: GET at 04:30 UTC, may start late (Authorization Bearer CRON_SECRET)
     alt Invalid or missing secret
         R-->>C: 401 Unauthorized
     else Valid secret
@@ -626,7 +641,7 @@ sequenceDiagram
     U->>P: Opens /dashboard or a group page
     P->>F: getTodayExchangeRate()
 
-    Note over F: Without SUPABASE_SERVICE_ROLE_KEY the result is source fallback
+    Note over F: Without AWS credentials or AMPLIFY_BACKEND_URL the result is source fallback
     F->>DB: SELECT exchange_rates WHERE USD to BOB and rate_date is today (La Paz)
     alt Today's row exists
         DB-->>F: row, source db, isFallback false
@@ -692,16 +707,42 @@ stateDiagram-v2
 
 ## 10. Security
 
-- **Secrets.** `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` are server-only. They never have the `NEXT_PUBLIC_` prefix, are never written to logs and are never committed. `.env*` is kept out of git, except `.env.example` with names and sample values.
-- **Admin client.** `lib/supabase/admin.ts` includes `import 'server-only'`. It bypasses RLS. It is used by the crons, the exchange rate module and the receipt cleanup, which first verifies the object path against the verified record and the caller's id.
-- **`CRON_SECRET`.** A long random string configured in Vercel, sent as `Authorization: Bearer <value>`. The comparison is constant-time.
-- **File validation.** Type, size and magic bytes are validated on the server before uploading (section 6). The server builds the object path from verified identifiers, never from the name the user sends.
+- **Secrets.** `CRON_SECRET` and `GOOGLE_CLIENT_SECRET` are server-side only. They never have the `NEXT_PUBLIC_` prefix, are never written to logs and are never committed. `.env*` is kept out of git, except `.env.example` with names and placeholders. `GOOGLE_CLIENT_SECRET` is read by the backend only (`${env:GOOGLE_CLIENT_SECRET}` in `amplify.jsonc`, stored with `--secret --scope BACKEND`). `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` are public by design: grants and RLS are what protect the data.
+- **No service key.** There is no `service_role` key to leak. The admin client signs with the runtime's AWS role, so the control is IAM: any principal with `amplifygen3:Connect` on a branch acts as `service_role` there. Give that permission only to the Amplify execution role of the same environment, and use a separate role for `preview` and `production`.
+- **Admin client.** `lib/backend/admin.ts` includes `import 'server-only'`. It bypasses RLS. It is used by the crons and the exchange rate module. The receipt cleanup no longer needs it: it uses the server's storage credentials after verifying the key against the record and the caller's id.
+- **Anyone can sign up.** By default any email can create an account, so `authenticated` means "has an account", not "is approved". Every policy checks membership or ownership, never only the role. Review `emailAndPassword.disableSignUp` if the app ever becomes invite-only.
+- **`CRON_SECRET`.** A long random string stored as an Amplify secret and as a GitHub secret, sent as `Authorization: Bearer <value>`. The comparison is constant-time.
+- **File validation.** Type, size and magic bytes are validated on the server before uploading (section 6). The server builds the object key from verified identifiers, never from the name the user sends.
 - **Input validation.** Server Actions validate with the handwritten helpers in `lib/validation.ts`, which the forms reuse for early feedback. `zod` was not added.
-- **Open redirect.** `/auth/callback` validates `next` so that it only accepts internal relative paths.
-- **RLS as the primary control.** Authorization does not depend on the UI. Every table and bucket has policies, and `enforce_payment_transition` validates payment changes. The actions also check roles early to give clear messages.
-- **`SECURITY DEFINER` functions.** They use `search_path = ''` and have `EXECUTE` revoked from `public` and `anon` (trigger functions from everyone). `get_group_by_invite` is the intentional exception for `anon`.
-- **Signed URLs.** QR and receipt URLs are bearer links valid for 1 hour. They are never logged.
+- **Open redirect.** `/auth/callback` and the auth pages validate `next` with `safeNext` so that it only accepts internal relative paths.
+- **RLS as the primary control.** Authorization does not depend on the UI. Every table has policies, and `enforce_payment_transition` validates payment changes. The actions also check roles early to give clear messages. The proxy is not an authorization layer.
+- **`SECURITY DEFINER` functions.** They use `search_path = ''`, have `EXECUTE` revoked from `public` and every API role, and are granted case by case (trigger functions to nobody). `get_group_by_invite` is the intentional exception for `anon`.
+- **Storage access in app code.** The S3 integration grants the whole bucket to the server, so a missing RLS read before presigning would expose any object. Every presign and upload must go through the helpers in `lib/storage/` after reading the owning row as the user. Presigned URLs are bearer links valid for 1 hour and are never logged.
+- **Session cookie.** With the deployed backend on another host the session lives in a script-written cookie (`__Host-...session`), not an HTTP-only one. An XSS bug could read it. Keep dependencies and the CSP tight.
 - **Phone numbers.** The `profiles` read policy exposes `whatsapp_phone` to everyone who shares a group with the user.
-- **Receipts are evidence.** Neither members nor leaders can delete receipt objects. Obsolete uploads are removed only by the server.
-- **Plain-text credentials (open risk).** `service_credentials.account_password` is stored unencrypted. Anyone with access to the database or a backup would see it. When RLS unlocks a row, the plain values travel in the server render of the member's page. Supabase Vault or `pgsodium` is still to be evaluated.
+- **Receipts are evidence.** Neither members nor leaders can delete receipt objects through the app. Obsolete uploads are removed only by the server.
+- **Plain-text credentials (open risk).** `service_credentials.account_password` is stored unencrypted. Anyone with database access or a backup would see it, and a `service_role` principal reads it freely. When RLS unlocks a row, the plain values travel in the server render of the member's page. Application-level encryption (for example AWS KMS envelope encryption) is still to be evaluated.
 - **Invite codes.** `invite_code` is an access secret for the group. It has 48 bits of randomness and cannot be regenerated yet.
+
+## 11. Hosting, environments and deployment
+
+**App and build.** `amplify.jsonc` defines one Amplify app (`cupo-bo`) with a Next.js build: `pnpm install --frozen-lockfile`, then `npx @aws-amplifygen3/adapter-nextjs`, which runs `next build` with the native adapter and writes the deployment bundle to `.amplify/` (git-ignored). The adapter needs Next.js 15.5.15 or later (16.2 or later recommended, and `proxy.ts` needs 16.2). Server code runs on Node 24 in the Region of the app. Cache Components and Partial Prefetching deploy and work, but a Partial Prerender page is rendered on the server for each request instead of serving a prerendered shell.
+
+**pnpm.** The build installs the latest pnpm. pnpm 11 and later read their settings from `pnpm-workspace.yaml`, not from `.npmrc`, so the file sets `nodeLinker: hoisted` (the adapter cannot package the proxy bundle from pnpm's symlinked store) and `allowBuilds: esbuild: true` (otherwise `ERR_PNPM_IGNORED_BUILDS`). `.npmrc` keeps `node-linker=hoisted` for pnpm 10. pnpm 12 also enforces a minimum release age of 24 hours on every lockfile entry, so a lockfile that contains packages published less than a day ago fails `pnpm install --frozen-lockfile` with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`.
+
+**Environments and backend branches.** Every app has `preview` and `production`. The backend of an app has one branch per Git branch that an environment deploys:
+
+| Deployment | Environment | Backend branch |
+| --- | --- | --- |
+| Push to `main` | `production` | `production` |
+| Push to any other Git branch (for example `develop` or `feat/...`) | `preview` | A branch named after the Git branch |
+| Pull request | `preview` | The branch of the pull request's source Git branch |
+| `aws amplifygen3 deploy` from a computer | the environment you name (default `preview`) | `source-upload` (shared by every CLI deployment to that environment), or `production` |
+
+A new backend branch starts empty (migrations applied, no rows, no users, new publishable key and URL), and deleting a Git branch or closing a pull request leaves its backend branch in place until `aws amplifygen3 branch delete`. See [`git-workflow.md`](./git-workflow.md#7-amplify-environments-and-migrations) for the team rules.
+
+**Deployment order.** A deployment applies the new migrations first and then builds and deploys the site, so the new site runs on the schema it was built for. Rolling the site back (`aws amplifygen3 rollback`) does **not** roll the database back. Keep each schema change compatible with the code that is live: add a column before the code reads it and drop it after no deployed code uses it.
+
+**Variables and secrets.** Listed in [`planning.md` section 7](../planning.md#7-environment-variables). Amplify sets `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` on every deployment (build and runtime). Names set with `aws amplifygen3 var set` become available on the next deployment.
+
+**Runtime limits that shape the code.** Server-rendered function: 60 seconds. Proxy: 10 seconds. Data API: 3 s (`anon`), 8 s (`authenticated`), 120 s (`service_role`, and no answer after 60 s), 1,000 rows per read, 500 requests per second per branch. A free-plan backend that is not used for 7 days is paused, and a request does not wake it (`aws amplifygen3 backend resume`). A backend with no traffic for 5 minutes sleeps and wakes in seconds, so the first request after a quiet period is slower.

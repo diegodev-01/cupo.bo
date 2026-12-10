@@ -1,14 +1,14 @@
 sequenceDiagram
     autonumber
-    participant C as Vercel Cron
+    participant C as GitHub Actions (daily-cron.yml)
     participant R as Route /api/cron/exchange-rate
     actor U as User
     participant P as Server Component
     participant F as getTodayExchangeRate
-    participant DB as Supabase DB (service role)
+    participant DB as Amplify backend (service_role, SigV4)
     participant API as Cucu BCB API
 
-    C->>R: GET at 04:30 UTC (Authorization Bearer CRON_SECRET)
+    C->>R: GET at 04:30 UTC, may start late (Authorization Bearer CRON_SECRET)
     alt Invalid or missing secret
         R-->>C: 401 Unauthorized
     else Valid secret
@@ -19,7 +19,7 @@ sequenceDiagram
     U->>P: Opens /dashboard or a group page
     P->>F: getTodayExchangeRate()
 
-    Note over F: Without SUPABASE_SERVICE_ROLE_KEY the result is source fallback
+    Note over F: Without AWS credentials or AMPLIFY_BACKEND_URL the result is source fallback
     F->>DB: SELECT exchange_rates WHERE USD to BOB and rate_date is today (La Paz)
     alt Today's row exists
         DB-->>F: row, source db, isFallback false

@@ -1,46 +1,44 @@
-%% Schema as defined by the migrations in supabase/migrations (Phases 2 to 4).
-%% auth_users stands for auth.users (managed by Supabase Auth).
+%% Schema as defined by migrations/20261210000000_initial_schema.sql (Amplify Gen 3, PostgreSQL 17).
+%% auth_user stands for auth."user" (managed by Amplify auth). Its id is text, not uuid.
 %% payment_records copies the exchange rate when the charge is created; there is no foreign key.
-%% payments is the Phase 2 provisional table, kept only for history (DEPRECATED).
+%% qr_image_path and receipt_path hold S3 keys of the single connected bucket.
 erDiagram
-    auth_users ||--|| profiles : "has profile"
-    auth_users ||--o{ groups : "owns (owner_id)"
-    auth_users ||--o{ group_members : "joins (user_id)"
+    auth_user ||--|| profiles : "has profile (ensure_profile)"
+    auth_user ||--o{ groups : "owns (owner_id)"
+    auth_user ||--o{ group_members : "joins (user_id)"
     groups ||--o{ group_members : "has members"
     groups ||--o{ group_services : "offers"
     group_services ||--o| service_credentials : "has vault"
     group_services ||--o{ service_subscriptions : "has seats"
     profiles ||--o{ service_subscriptions : "subscribes"
     service_subscriptions ||--o{ payment_records : "bills"
-    profiles ||--o{ payment_records : "reviews (reviewed_by)"
+    auth_user ||--o{ payment_records : "reviews (reviewed_by)"
     exchange_rates ||..o{ payment_records : "rate copied at creation (no FK)"
     exchange_rates ||..o| fx_fetch_log : "same rate_date (no FK)"
-    group_services ||--o{ payments : "DEPRECATED"
-    auth_users ||--o{ payments : "DEPRECATED"
 
-    auth_users {
-        uuid id PK "managed by Supabase Auth"
+    auth_user {
+        text id PK "Better Auth id, managed by Amplify"
     }
 
     profiles {
-        uuid id PK, FK "auth.users.id ON DELETE CASCADE"
+        text id PK, FK "auth.user.id ON DELETE CASCADE"
+        text email "NOT NULL, default empty"
         text full_name
-        text email "added by 20261124000001"
-        text avatar_url "added by 20261124000001"
+        text avatar_url
         text whatsapp_phone "E.164 CHECK, nullable, no UI yet"
     }
 
     groups {
         uuid id PK
         text name
-        uuid owner_id FK "auth.users.id"
-        text invite_code UK
+        text owner_id FK "auth.user.id, default auth.uid()"
+        text invite_code UK "12 hex chars"
         timestamptz created_at
     }
 
     group_members {
         uuid group_id PK, FK "groups.id ON DELETE CASCADE"
-        uuid user_id PK, FK "auth.users.id"
+        text user_id PK, FK "auth.user.id ON DELETE CASCADE"
         text role "CHECK LEADER or MEMBER"
         timestamptz joined_at
     }
@@ -51,8 +49,8 @@ erDiagram
         text name
         numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
         int max_seats "CHECK > 0"
-        int billing_day "CHECK 1..28 (NOT VALID)"
-        text qr_image_path "bucket service-qrs"
+        int billing_day "CHECK 1..28"
+        text qr_image_path "S3 key service-qrs/..."
         boolean is_active "default true"
         timestamptz created_at
     }
@@ -68,7 +66,7 @@ erDiagram
     service_subscriptions {
         uuid id PK
         uuid service_id FK "group_services.id ON DELETE CASCADE"
-        uuid user_id FK "profiles.id ON DELETE CASCADE"
+        text user_id FK "profiles.id ON DELETE CASCADE"
         subscription_status status "ACTIVE or CANCELLED"
         timestamptz joined_at
         timestamptz cancelled_at
@@ -84,9 +82,9 @@ erDiagram
         numeric amount_bob "numeric(12,2), frozen"
         date rate_date "day of the rate, NULL if hard-coded"
         payment_status status "default PENDING"
-        text receipt_path "bucket payment-receipts"
+        text receipt_path "S3 key payment-receipts/..."
         timestamptz submitted_at
-        uuid reviewed_by FK "profiles.id ON DELETE SET NULL"
+        text reviewed_by FK "auth.user.id ON DELETE SET NULL"
         timestamptz reviewed_at
         text rejection_reason "max 300 chars"
         boolean needs_reminder "set by the billing cron"
@@ -111,13 +109,4 @@ erDiagram
         timestamptz attempted_at
         boolean success "NULL while in progress"
         text error
-    }
-
-    payments {
-        uuid id PK
-        uuid service_id FK "group_services.id"
-        uuid user_id FK "auth.users.id"
-        date period
-        text status "PENDING, APPROVED or REJECTED"
-        timestamptz created_at
     }

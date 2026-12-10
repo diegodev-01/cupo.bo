@@ -1,13 +1,14 @@
 sequenceDiagram
     autonumber
     actor M as Member
-    participant A as App (Next.js)
-    participant DB as Supabase DB (RLS and triggers)
-    participant S as Storage payment-receipts
+    participant A as App (Next.js on Amplify)
+    participant DB as Amplify backend (data API, RLS and triggers)
+    participant S as S3 bucket (payment-receipts/ prefix)
     actor L as Leader
-    participant C as Billing cron
+    participant C as Billing cron (GitHub Actions)
 
     M->>A: Joins a service (subscribeToServiceAction)
+    A->>DB: rpc ensure_profile (idempotent)
     A->>DB: INSERT service_subscriptions (service_id, user_id)
     Note over DB: enforce_seat_limit locks the service row and raises SEATS_FULL when no seat is left
     Note over DB: handle_new_subscription inserts a PENDING payment_record with amount_usd, exchange_rate_applied and amount_bob frozen
@@ -15,28 +16,29 @@ sequenceDiagram
     A-->>M: Subscribed, current charge PENDING
 
     M->>A: Opens the group page
-    A->>DB: SELECT payment_records and service_credentials (embedded)
+    A->>DB: SELECT payment_records and service_credentials (as the user, RLS)
     DB-->>A: PENDING record, credentials hidden (0 rows)
-    A->>A: createSignedUrls for the leader QR (service-qrs, 1 h)
+    A->>A: Presign GET for the leader QR (service-qrs/ key read through RLS, 1 h)
     A-->>M: QR, amount in Bs. and vault locked
 
     M->>M: Pays with the bank app (outside the system)
     M->>A: submitPaymentReceiptAction(recordId, file)
+    A->>DB: SELECT the record as the user (RLS proves access)
     A->>A: Checks owner, status PENDING or REJECTED, not the leader, size and magic bytes
-    A->>S: upload {group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext
+    A->>S: PutObject payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext (server side)
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: enforce_payment_transition checks the path is inside the member folder
+    Note over DB: enforce_payment_transition checks the key is inside the member prefix
     alt The update fails
-        A->>S: remove the new object (service role, own folder only)
+        A->>S: DeleteObject the new key (own prefix only)
         A-->>M: Error message
     else The update succeeds and an older receipt exists
-        A->>S: remove the previous receipt (service role, own folder only)
+        A->>S: DeleteObject the previous key (own prefix only)
         A-->>M: Receipt under review
     end
 
     L->>A: Opens the group page
     A->>DB: SELECT payment_records of the group with member names
-    A->>A: createSignedUrls for the receipts (payment-receipts, 1 h)
+    A->>A: Presign GET for each receipt_path the leader can read (1 h)
     A-->>L: Review queue, UNDER_REVIEW first
 
     alt Approve a receipt
@@ -66,7 +68,8 @@ sequenceDiagram
         A-->>M: Vault locked
     end
 
-    C->>DB: generate_billing_records(today, rate, rate_date) once a day
+    C->>A: GET /api/cron/billing-cycle once a day (Bearer CRON_SECRET)
+    A->>DB: generate_billing_records(today, rate, rate_date) as service_role (SigV4)
     Note over DB: Inserts a PENDING record for each ACTIVE subscription whose current period has none
     M->>A: Opens the group page in the new period
     A->>DB: SELECT service_credentials

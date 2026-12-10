@@ -31,77 +31,83 @@ The app does not process or hold money. It only records, validates and unlocks.
 
 Full details in [`docs/architecture.md`](./docs/architecture.md).
 
-**Stack.** Next.js 16.5 (App Router with Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui, Supabase (Auth, Postgres with RLS, Storage) and Vercel (hosting and Cron). Package manager: pnpm.
+**Stack.** Next.js 16.5 (App Router with Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui, AWS Amplify Gen 3 (Hosting, a backend with PostgreSQL 17, Better Auth and a PostgREST-compatible data API, and an S3 integration) and GitHub Actions (crons). Package manager: pnpm with a hoisted `node_modules`. Phases 1 to 4 were built on Supabase and Vercel; phase 5 moves the platform (see section 4).
 
-**Three Supabase clients and their rules.**
+**Three backend clients and their rules.**
 
-| Client | File | Key | Rule |
+| Client | File | Credentials | Rule |
 | --- | --- | --- | --- |
-| Browser | `lib/supabase/client.ts` | Publishable | Singleton, only in Client Components. |
-| Server | `lib/supabase/server.ts` | Publishable + cookies | New async factory on every request (`await cookies()`). Never global. |
-| Admin | `lib/supabase/admin.ts` | `SUPABASE_SERVICE_ROLE_KEY` | `getAdminClient()` singleton. `import 'server-only'`. Crons, the exchange rate module and the receipt cleanup only. Bypasses RLS. |
+| Browser | `lib/backend/client.ts` | Publishable key | Singleton, only in Client Components. Keeps the session in a first-party cookie so the server can read it. |
+| Server | `lib/backend/server.ts` | Publishable key + the user's JWT | `await createClient()` per request (memoized with React `cache`), `await getUser()` for the user. Never global. |
+| Admin | `lib/backend/admin.ts` | None: AWS SigV4 (`amplifygen3:Connect`) | `getAdminClient()` singleton. `import 'server-only'`. Crons and the exchange rate module only. Acts as `service_role` and bypasses RLS. |
 
-**`proxy.ts`.** In Next.js 16 `middleware` was renamed to `proxy`. The root `proxy.ts` delegates to `updateSession()` (`lib/supabase/proxy.ts`), which refreshes the session with `getClaims()` and protects routes. `/auth/*` and `/join/[inviteCode]` are public, and `/api/cron/*` skips the session logic (the routes check `CRON_SECRET`).
+**`proxy.ts`.** In Next.js 16 `middleware` was renamed to `proxy`. The root `proxy.ts` delegates to `updateSession()` (`lib/backend/proxy.ts`), which validates and refreshes the cookie session and protects routes. `/auth/*` and `/join/[inviteCode]` are public, `/api/cron/*` skips the session logic (the routes check `CRON_SECRET`) and a request with `amplifygen3_code` (social sign-in) is never redirected.
 
-**Storage.** Two private buckets, `service-qrs` and `payment-receipts`, always accessed with signed URLs (1 hour). Nobody can delete receipts through the API.
+**Auth.** Better Auth managed by Amplify: email and password with email verification and password reset (emails in Spanish), and Google. A migration cannot add a trigger on `auth."user"`, so `ensure_profile()` creates the `profiles` row after sign-in.
 
-**Vercel Cron.** Two routes, `/api/cron/exchange-rate` (04:30 UTC) and `/api/cron/billing-cycle` (05:00 UTC), protected with `Authorization: Bearer ${CRON_SECRET}` and run once a day (compatible with the Hobby plan).
+**Storage.** One S3 bucket (S3 integration, public access blocked) with the prefixes `service-qrs/` and `payment-receipts/`. Access is decided in app code: the server reads the owning row through the user's RLS client before it presigns a 1 hour GET or uploads with `PutObject`. The browser never gets bucket credentials. Not implemented yet (`lib/storage/` is a stub).
+
+**Crons.** Two routes, `/api/cron/exchange-rate` (04:30 UTC) and `/api/cron/billing-cycle` (05:00 UTC), protected with `Authorization: Bearer ${CRON_SECRET}` and called once a day by a GitHub Actions workflow (`daily-cron.yml`, with `workflow_dispatch`). A late or missed run is recovered by the next one.
 
 **Exchange rate.** `getTodayExchangeRate()` reads the database first, then claims the daily fetch in `fx_fetch_log` and calls the Cucu BCB API. It also runs lazily from page views. Each charge freezes its own rate.
 
+**Environments.** `main` deploys to the Amplify `production` environment and every other Git branch deploys to `preview`. Each deployed Git branch gets its own backend branch (database, users, publishable key and URL).
+
 ## 3. Current status
 
-Code audit on the `feat/phase-3-4-billing-fx-automation` branch.
+Code audit on the `feat/amplify-gen3-migration` branch (built on `feat/phase-3-4-billing-fx-automation`). The Amplify migration is in progress: the code and the schema are ready, nothing has been deployed to AWS yet and the storage and cron pieces are pending (phase 5).
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Sign-up with email and password | ✅ | With password confirmation. |
-| Google OAuth | ✅ | Buttons on login and sign-up. |
-| Authentication routes | ✅ | `/auth/callback` (protects against open redirect), `/auth/confirm`, forgot-password, update-password and logout. |
-| `proxy.ts` and `updateSession()` | ✅ | Refreshes the session with `getClaims()`. Public: `/auth/*` and `/join/[inviteCode]`. `/api/cron/*` is exempt. |
-| `client.ts`, `server.ts` and `admin.ts` clients | ✅ | Browser singleton, async per-request factory and the server-only service role client. |
+| Sign-up with email and password | ✅ | Name, password and password confirmation. Email verification is required: the emailed link opens the login page. |
+| Google sign-in | ✅ | `signIn.social` on login and sign-up. Needs a Google OAuth client (the ID goes in `amplify.jsonc`, the secret in an Amplify secret). |
+| Authentication routes | ✅ | `/auth/callback` (checks the session, calls `ensure_profile`, protects against open redirect), forgot-password, update-password (token from the email link) and logout. `/auth/confirm` was removed: Better Auth verifies the email itself. |
+| `proxy.ts` and `updateSession()` | ✅ | Validates the cookie session with `getUser()`, writes cookies only on page loads. Public: `/auth/*` and `/join/[inviteCode]`. `/api/cron/*` and `amplifygen3_code` requests are exempt. |
+| `client.ts`, `server.ts` and `admin.ts` clients | ✅ | Browser singleton, per-request server client plus `getUser()`, and the server-only SigV4 `service_role` client. |
 | Groups (Phase 2) | ✅ | `createGroupAction`, `joinGroupAction` (`join_group_by_invite` RPC), `/join/[inviteCode]`, `CreateGroupForm`, `CopyInviteLink`, `lib/groups.ts`, `lib/validation.ts`. |
-| Services with QR (Phase 2) | ✅ | `createServiceAction` (validated fields, QR magic bytes, `create_group_service` RPC, upload rollback). |
-| Service management | ✅ | `updateServiceAction` (name, price, seats, billing day, `is_active`, QR replacement), `upsertCredentialsAction`, `ServiceManager`. A new price only affects future charges. |
-| Subscriptions and seat limit | ✅ | `subscribeToServiceAction`, `unsubscribeFromServiceAction`, `enforce_seat_limit` trigger, `get_service_seat_counts`, `ServiceCatalog`. |
+| Services with QR (Phase 2) | ⚠ | `createServiceAction` validates fields and QR magic bytes and calls the `create_group_service` RPC. The QR upload fails until storage exists (`lib/storage/` stub). A service without a QR works. |
+| Service management | ⚠ | `updateServiceAction`, `upsertCredentialsAction`, `ServiceManager`. QR replacement waits for storage. A new price only affects future charges. |
+| Subscriptions and seat limit | ✅ | `subscribeToServiceAction` (calls `ensure_profile` first), `unsubscribeFromServiceAction`, `enforce_seat_limit` trigger, `get_service_seat_counts`, `ServiceCatalog`. |
 | Member removal | ✅ | The `on_member_removed` trigger cancels the member's subscriptions in the group and frees the seats. |
-| Payment records and receipts | ✅ | `payment_records`, `enforce_payment_transition`, `submitPaymentReceiptAction`, `ReceiptUploadForm`, private `payment-receipts` bucket (insert and select policies only). |
-| Leader review | ✅ | `validatePaymentAction` (approve, reject with reason, cash approval of `PENDING`), `ReceiptReviewQueue`. |
+| Payment records and receipts | ⚠ | `payment_records`, `enforce_payment_transition` (receipt prefix `payment-receipts/...`), `submitPaymentReceiptAction`, `ReceiptUploadForm`. Receipt upload and download wait for storage. |
+| Leader review | ✅ | `validatePaymentAction` (approve, reject with reason, cash approval of `PENDING`), `ReceiptReviewQueue`. Receipt thumbnails need storage. |
 | Credentials vault | ✅ | `has_approved_payment`, `service_credentials` RLS, `CredentialsVaultCard`. Re-locks every billing period. |
-| Exchange rate | ✅ | `lib/fx/exchange-rate.ts`: database, claim in `fx_fetch_log`, Cucu BCB API, fallbacks. `FxRateBanner`. |
-| Crons | ✅ | `vercel.json`, `/api/cron/exchange-rate` (502 on fallback), `/api/cron/billing-cycle` (catch-up billing, reminder flags). |
-| WhatsApp reminders | ⚠️ | `buildWhatsAppReminderUrl` and `markReminderSentAction` work. Members cannot save their number yet (US-03), so most links open the contact picker. |
-| Dashboards | ✅ | Global `/dashboard` by role with the rate banner. Leader and member views per group with skeletons and refresh on focus. |
-| `.env.example` | ✅ | All variables of section 7 are listed. |
-| Versioned migrations | ⚠️ | Four migrations in `supabase/migrations/`. The Phase 2 hardening and Phase 3-4 migrations have not been applied to the remote project. The first migration breaks a fresh `db reset` (risk 17). There is no `supabase/config.toml`, and `supabase/.temp/` is still tracked. |
-| Generated types (`lib/supabase/database.types.ts`) | ❌ | Do not exist. Queries use hand-written types. |
-| Complete `profiles` | ⚠️ | Has `full_name`, `email`, `avatar_url` and `whatsapp_phone`. No `created_at` or `updated_at`, and no profile screen. |
+| Exchange rate | ✅ | `lib/fx/exchange-rate.ts`: database, claim in `fx_fetch_log`, Cucu BCB API, fallbacks, through the SigV4 admin client. `FxRateBanner`. Not yet run against a deployed backend. |
+| Crons | ⚠ | The routes exist (`/api/cron/exchange-rate` answers 502 on fallback, `/api/cron/billing-cycle` does catch-up billing). `vercel.json` was removed and the GitHub Actions workflow is not written yet, so nothing triggers them. |
+| WhatsApp reminders | ⚠ | `buildWhatsAppReminderUrl` and `markReminderSentAction` work. Members cannot save their number yet (US-03), so most links open the contact picker. |
+| Dashboards | ⚠ | Global `/dashboard` by role with the rate banner. Leader and member views per group with skeletons and refresh on focus. Not reviewed yet against the 1,000-row and 8 second data API limits. |
+| `amplify.jsonc` and hosting build | ✅ | Next.js adapter build, `.amplify` output, auth settings. The build was verified locally on Node 24 (adapter output with a `proxy` compute). Not deployed. |
+| `.env.example` | ✅ | All variables of section 7 are listed, with where each one is set. |
+| Versioned migrations | ✅ | One consolidated Gen 3 migration in `migrations/`. Tested against a throwaway PostgreSQL 17 with Gen 3 stubs (199 checks, in two privilege modes) and against the real local Amplify backend. Fresh start: no Supabase data is migrated. |
+| Generated types (`aws amplifygen3 backend gen-types`) | ❌ | Not generated. Queries use hand-written types. |
+| Complete `profiles` | ⚠ | Has `full_name`, `email`, `avatar_url` and `whatsapp_phone`. No `created_at` or `updated_at`, and no profile screen. |
 | Credentials encryption | ❌ | `account_password` is stored in plain text (risk 3). |
-| Input validation (zod) | ⚠️ | Actions and forms share handwritten validators in `lib/validation.ts`. `zod` was not added. |
-| Tests | ⚠️ | No automated tests in the repository. The SQL (triggers, RLS, RPCs, storage policies, concurrent seats) was exercised with scripts against a throwaway PostgreSQL with Supabase stubs, which are not committed. `pnpm lint`, `tsc` and `pnpm build` pass. |
+| Input validation (zod) | ⚠ | Actions and forms share handwritten validators in `lib/validation.ts`. `zod` was not added. |
+| Tests | ⚠ | No automated tests in the repository. The SQL (triggers, RLS, RPCs, concurrent seats, privileges) is exercised by scripts against a throwaway PostgreSQL with Gen 3 stubs, which are not committed. `pnpm lint`, `tsc` and `pnpm build` pass. |
 | Commit convention | ✅ | Conventional Commits on this branch. |
 
 ## 4. Phased roadmap
 
 Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
+Phases 1 to 4 are kept as the record of what was built on Supabase and Vercel. Where they mention Supabase, Vercel, `supabase/migrations/` or `lib/supabase/*`, phase 5 replaces that implementation (the mapping is at the start of phase 5). The "open" items about the remote Supabase project no longer apply: the migration is a fresh start on Amplify.
+
 ### Phase 1: Auth, Profiles and RLS Foundation
 
 - **Status:** ⚠️ Almost complete.
 - **Goal:** anyone can sign up and have a profile with their WhatsApp number, and the database schema lives versioned in the repository with the RLS foundation in place.
 - **Scope:** authentication (done), profile, migrations, RLS helper functions, admin client, types and environment variables.
-- **Done:** RLS helpers with `search_path = ''` (including `has_approved_payment`), `lib/supabase/admin.ts`, `.env.example`, versioned migrations.
+- **Done:** RLS helpers with `search_path = ''` (including `has_approved_payment`), the admin client, `.env.example`, versioned migrations.
 - **Pending deliverables:**
-  - `supabase/config.toml`, and migrations reconciled with the remote schema (including the `db reset` problem of risk 17).
   - Profile screen with `whatsapp_phone` (US-03), `updated_at`.
-  - Generated types in `lib/supabase/database.types.ts`.
-  - `supabase/.temp/` removed from git.
+  - Generated types (`aws amplifygen3 backend gen-types`, see phase 5).
+  - Closed by phase 5: `supabase/config.toml`, reconciling with the remote schema, the `db reset` problem (risk 17) and `supabase/.temp/` (risk 9). The `supabase/` folder is gone.
 - **Branch:** `feat/phase-1-schema-migrations`.
 - **Stories:** US-01 ✅, US-02 ✅, US-03 ⏳.
 
 ### Phase 2: Groups, Invitations and Services with QR
 
-- **Status:** ✅ Done in the repository. Open: apply `20261124000000_phase2_rls_hardening.sql` to the remote project and test RLS and Storage with two accounts (Leader and Member).
+- **Status:** ✅ Done in the repository. Open: test RLS and storage access with two accounts (Leader and Member) on a deployed Amplify backend.
 - **Goal:** a Leader creates a group, invites people and publishes services with their QR.
 - **Delivered:**
   - Hardening migration: RLS helpers with `search_path = ''`, `shares_group_with`, stricter `profiles` and `group_members` policies, the `get_group_by_invite`, `join_group_by_invite` and `create_group_service` RPCs, `billing_day` 1..28 (`NOT VALID`), and leader-scoped `service-qrs` policies.
@@ -112,7 +118,7 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
 ### Phase 3: Flexible Subscriptions, Receipts, Leader Review and Credentials Vault
 
-- **Status:** ✅ Done in the repository. Open: apply `20261125000000_phase3_4_billing_fx.sql` to the remote project and test the flows with two accounts.
+- **Status:** ✅ Done in the repository. Open: test the flows with two accounts on a deployed Amplify backend.
 - **Goal:** each Member chooses which services to subscribe to, pays, uploads their receipt and, after the Leader approves it, gets access to the credentials.
 - **Delivered:** `service_subscriptions`, `payment_records`, the `payment-receipts` bucket, the `enforce_seat_limit`, `enforce_payment_transition`, `handle_new_subscription` and `handle_member_removed` triggers, credentials RLS through `has_approved_payment`, the server actions in `app/actions/payments.ts` and the leader and member dashboards.
 - **Branch:** `feat/phase-3-4-billing-fx-automation` (the work was done in one branch instead of the four planned ones).
@@ -120,15 +126,59 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
 ### Phase 4: Exchange Rate Cron, Monthly Billing Cycle and Reminders
 
-- **Status:** ✅ Done in the repository. Open: set `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and the optional variables in Vercel, and watch the first production runs.
+- **Status:** ✅ Done in the repository. Open: set `CRON_SECRET` and the optional variables in Amplify, add the GitHub Actions workflow (it replaces `vercel.json`) and watch the first production runs.
 - **Goal:** automate the exchange rate and the monthly charges, and make reminders easier.
 - **Delivered:** `vercel.json`, `lib/fx/*`, the two `/api/cron/*` routes, the `/api/cron/` exemption in `updateSession()`, `generate_billing_records`, `needs_reminder` and `last_reminded_at`, and the WhatsApp link builder.
 - **Branch:** `feat/phase-3-4-billing-fx-automation`.
 - **Stories:** US-11 ✅, US-12 ✅, US-15 ✅.
 
+### Phase 5: Platform migration, Supabase to AWS Amplify Gen 3
+
+- **Status:** ⚠ In progress. Run A (configuration, schema, auth and session, docs) is done in the repository. Run B (storage, FX and billing crons, dashboards) is pending. Nothing is deployed yet.
+- **Goal:** run cupo.bo on AWS Amplify (hosting, PostgreSQL 17, Better Auth, S3) with the same behavior as phases 1 to 4, keeping the security model (RLS, triggers, signed access to files).
+- **Decisions:**
+  - Fresh start: no data is migrated. Users are new (Better Auth, text ids) and the schema is one new consolidated migration in `migrations/`.
+  - Hosting on Amplify Hosting with `@aws-amplifygen3/adapter-nextjs`. `vercel.json` is removed.
+  - Crons are triggered from GitHub Actions because Amplify has no scheduler and `pg_cron` is not allowed.
+  - One S3 bucket with two prefixes. Access control stays in app code (read the owning row through RLS, then presign).
+- **Mapping from phases 1 to 4:**
+
+| Phases 1 to 4 (Supabase, Vercel) | Phase 5 (Amplify) |
+| --- | --- |
+| `lib/supabase/{client,server,admin,proxy}.ts` | `lib/backend/{client,server,admin,proxy}.ts` |
+| `supabase/migrations/*.sql` (4 files) | `migrations/20261210000000_initial_schema.sql` |
+| `auth.users` (uuid), `handle_new_user` trigger | `auth."user"` (text), `ensure_profile()` RPC |
+| `/auth/confirm` (OTP token hash), PKCE `/auth/callback` | Backend verification links, one-time code exchanged by the client, `/auth/callback` checks the session |
+| Storage buckets `service-qrs`, `payment-receipts` with policies | One S3 bucket, prefixes `service-qrs/` and `payment-receipts/`, access in app code |
+| `SUPABASE_SERVICE_ROLE_KEY` | SigV4 with the Amplify execution role (`amplifygen3:Connect`) |
+| `vercel.json` crons | `.github/workflows/daily-cron.yml` |
+| Vercel env vars | `aws amplifygen3 var set`, the S3 integration and GitHub secrets |
+
+- **Tasks:**
+
+| # | Task | Status |
+| --- | --- | --- |
+| 1 | `amplify.jsonc`, Next.js adapter, hoisted pnpm (`.npmrc` and `nodeLinker`), `allowBuilds`, `engines.node`, remove `vercel.json` | ✅ |
+| 2 | Gen 3 schema in `migrations/`, tested against PostgreSQL 17 with Gen 3 stubs and the real local backend | ✅ |
+| 3 | Auth UI and flows (verification, reset, Google), `proxy.ts`, backend clients, `ensure_profile` call sites | ✅ |
+| 4 | `lib/storage/` interface with key builders and a stub | ✅ |
+| 5 | Docs: planning, architecture, diagrams, git workflow | ✅ |
+| 6 | Connect the S3 integration and implement `lib/storage/` (presign after RLS read, server-side upload and delete) | ⏳ Run B |
+| 7 | GitHub Actions cron workflow and a test of both crons against a deployed backend | ⏳ Run B |
+| 8 | Dashboards and queries against the Gen 3 limits (1,000 rows, 8 s), rename the leftover `supabase` variables, remove the starter pages that mention Supabase | ⏳ Run B |
+| 9 | Create the Google OAuth client, add the redirect URI and trusted origins, first deployment to `preview` and two-account test | ⏳ |
+| 10 | Generate `Database` types with `aws amplifygen3 backend gen-types` | ⏳ |
+| 11 | Custom SMTP for auth emails before real traffic (shared sender: about 100 emails a day) | ⏳ |
+| 12 | Decide credentials encryption (risk 3) | ⏳ |
+
+- **Branch:** `feat/amplify-gen3-migration`.
+- **Stories:** US-19 ⏳, US-20 ✅, US-21 ⚠, US-22 ⏳, US-23 ⚠, US-24 ✅.
+
 ## 5. User stories
 
 **Common Definition of Done.** Each story includes its own list. All of them share these minimums: lint and build pass, the migration is versioned if there are database changes, and the documentation is up to date.
+
+**Platform note.** The technical notes of US-01 to US-18 describe the Supabase and Vercel implementation they were built with (for example `lib/supabase/client.ts`, `/auth/confirm`, `handle_new_user`, Supabase Storage policies and Vercel Cron). The behavior in the acceptance criteria still holds. The Amplify implementation of each piece is in phase 5 (US-19 to US-24) and in [`docs/architecture.md`](./docs/architecture.md).
 
 **Terminology.** A *charge* is a `payment_records` row for one subscription and one billing period. Quoted button labels and messages in the stories (for example "Subscribe") are sample UI copy.
 
@@ -273,7 +323,7 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
 **Target Branch.** `feat/phase-2-groups-and-services`.
 
-**Status.** Done. Open items: two-user RLS test on the remote, generated types, and `owner_id` and `role` still reference `auth.users` and `text` (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)).
+**Status.** Done. Open items: two-user RLS test on the remote, generated types, and `owner_id` and `role` still reference `auth.users` and `text` (see [architecture](./docs/architecture.md#migrations)).
 
 ### US-05: Invite link and joining a group
 
@@ -751,19 +801,196 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
 **Status.** Done in the repository.
 
+---
+
+## Phase 5: Platform migration, Supabase to AWS Amplify Gen 3
+
+### US-19: The app is deployed on Amplify Hosting
+
+**Title & Role.** Hosting. Role: owner (developer).
+
+**Description.** As the owner, I want the app built and deployed by Amplify from Git, with a preview environment for every branch and a production environment for `main`, so that I no longer depend on Vercel.
+
+**Acceptance Criteria.**
+
+1. **Given** the repository is connected to the Amplify app, **When** I push to `main`, **Then** the `production` environment builds with `pnpm install --frozen-lockfile` and the adapter, applies the new migrations and serves the site.
+2. **Given** I push another branch or open a pull request, **When** the build ends, **Then** `preview` serves it against the backend branch of that Git branch.
+3. **Given** the build runs on a new pnpm, **When** it installs, **Then** it does not fail on ignored build scripts or on the lockfile (see risk 25).
+4. **Given** a deployment, **When** the site starts, **Then** `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` are present at build and run time.
+
+**Technical Notes.**
+
+- `amplify.jsonc` (`deploy.install`, `deploy.build`, `output_directory: ".amplify"`), `pnpm-workspace.yaml`, `.npmrc`, `next.config.ts` (`env`).
+- Commands: `aws amplifygen3 app edit --git <url> --git-branch main`, then `aws amplifygen3 env edit --deploy-on-push disable --env preview` to avoid building every commit twice.
+- Verified locally: `pnpm build` on Node 24 and the adapter output (`.amplify/deployment-manifest.json` with `default` and `middleware` compute on `NodeJs-24.x`).
+
+**Definition of Done.**
+
+- [x] Build configuration committed and verified locally.
+- [ ] Repository connected, first deployment to `preview` and to `production`.
+- [ ] Variables and secrets set per environment (section 7).
+- [x] Documentation updated.
+
+**Target Branch.** `feat/amplify-gen3-migration`.
+
+**Status.** Configuration done, not deployed.
+
+### US-20: The schema lives in Gen 3 migrations
+
+**Title & Role.** Database. Role: owner (developer).
+
+**Description.** As the owner, I want the whole schema, RLS and functions in one fresh migration for the Amplify backend, so that a new backend branch is complete after its first deployment.
+
+**Acceptance Criteria.**
+
+1. **Given** an empty backend branch, **When** the first deployment applies `migrations/`, **Then** all tables, enums, helpers, triggers, policies and RPCs of phases 2 to 4 exist.
+2. **Given** a table or function, **When** I check the grants, **Then** only the intended roles have access (`anon` only `get_group_by_invite`, `generate_billing_records` only `service_role`).
+3. **Given** the behavior tests of phases 2 to 4 (seat race, transitions, vault re-lock, catch-up billing, cancel, member removal, dashboard summary), **When** they run against the new schema, **Then** they pass.
+4. **Given** a `service_role` request, **When** it updates `payment_records` (for example inside `generate_billing_records`), **Then** `enforce_payment_transition` lets it through.
+
+**Technical Notes.**
+
+- `migrations/20261210000000_initial_schema.sql`. User ids are `text` and reference `auth."user"(id)`, except `service_subscriptions.user_id`, which references `profiles` so PostgREST can embed the member profile. The deprecated `payments` table, `is_any_leader`, the backfills and all storage SQL are gone.
+- Tested with 199 checks against `postgres:17` with Gen 3 stubs, in two privilege modes (PUBLIC `EXECUTE` kept or revoked by default), and against the real local backend (`aws amplifygen3 local run`, `local db lint`). The scripts are not committed.
+- Findings from the real backend: `auth.uid()` is not null for `service_role`, and the lint tool reports `fx_fetch_log` as `no_api_grant` (intended).
+
+**Definition of Done.**
+
+- [x] Migration versioned and tested.
+- [x] Rule "never edit an applied migration" documented in `docs/git-workflow.md`.
+- [ ] Applied to a deployed `preview` backend and checked with `aws amplifygen3 db lint --env preview`.
+- [x] Documentation updated.
+
+**Target Branch.** `feat/amplify-gen3-migration`.
+
+**Status.** Done in the repository.
+
+### US-21: Sign-in with Amplify auth
+
+**Title & Role.** Authentication. Role: visitor.
+
+**Description.** As a visitor, I want to sign up with email and password (verifying my email), reset a forgotten password, or sign in with Google, so that I can use the app without any Supabase account.
+
+**Acceptance Criteria.**
+
+1. **Given** I submit the sign-up form with a name, an email and two matching passwords of at least 8 characters, **When** the account is created, **Then** I see `/auth/sign-up-success` and receive a verification email in Spanish.
+2. **Given** I open the verification link, **When** it finishes, **Then** I land on `/auth/login` with a "correo verificado" notice and can sign in.
+3. **Given** I sign in before verifying, **When** the backend refuses, **Then** I see that I must verify my email and a new link is sent.
+4. **Given** I request a reset, **When** I open the link and save a new password, **Then** my sessions end and I sign in again with the new one.
+5. **Given** I sign in with Google, **When** the flow ends, **Then** I land on the `next` path (for example `/join/<code>`), and a `profiles` row exists.
+6. **Given** an invalid or expired sign-in code, **When** `/auth/callback` runs, **Then** I see `/auth/error` and no session.
+7. **Security case.** **Given** a `next` that points to another domain or starts with `//`, **When** the callback processes it, **Then** it is replaced by `/dashboard`.
+
+**Technical Notes.**
+
+- Components: `login-form`, `sign-up-form`, `forgot-password-form`, `update-password-form`, `logout-button`, `auth-button`, `BackendAuthBootstrap`, routes under `app/auth/*`. Error text comes from `authErrorMessage()`.
+- `amplify.jsonc` `backend.auth`: `requireEmailVerification`, Google provider, `trustedOrigins` (localhost only outside production).
+- Verified against the local backend: sign-up, verification redirect, sign-in, JWT claims, password reset, `ensure_profile`, and the proxy and server pages with a real session.
+- Not verified in a browser: the forms, the Google redirect and the root-page code exchange.
+
+**Definition of Done.**
+
+- [x] Flows implemented and exercised over HTTP against the local backend.
+- [ ] Manual test in a browser on `preview`, including Google and `/join/<code>`.
+- [ ] Google OAuth client created, redirect URI `<backend URL>/auth/callback/google` registered.
+- [ ] Custom SMTP configured.
+- [x] Documentation updated.
+
+**Target Branch.** `feat/amplify-gen3-migration`.
+
+**Status.** Implemented, pending a browser test on a deployment.
+
+### US-22: QR codes and receipts live in S3
+
+**Title & Role.** Storage. Role: Leader and Member.
+
+**Description.** As a Leader or Member, I want to upload and see QR codes and receipts as before, stored in one private S3 bucket, so that files stay private and are only visible to the right people.
+
+**Acceptance Criteria.**
+
+1. **Given** I am the Leader, **When** I create or edit a service with a QR, **Then** the file is stored at `service-qrs/{group_id}/{uuid}.{ext}` and the path is saved in `group_services.qr_image_path`.
+2. **Given** I am a subscribed Member, **When** I upload a receipt, **Then** the file is stored at `payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}` and the record moves to `UNDER_REVIEW`.
+3. **Given** a user who cannot read the owning row through RLS, **When** they ask for a file, **Then** no URL is created.
+4. **Given** the database update fails after an upload, **When** the action ends, **Then** the new object is deleted.
+5. **Security case.** **Given** a Member, **When** they try to delete a receipt, **Then** nothing is deleted (only the server removes obsolete receipts, inside the owner's prefix).
+
+**Technical Notes.**
+
+- `lib/storage/index.ts` already defines `putObject`, `removeObjects`, `signUrls` and the key builders. The bodies are a stub that reports "storage is not configured".
+- Needs: an S3 bucket in the account, `aws amplifygen3 integration connect s3`, `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`, the magic-byte check kept, no public access.
+
+**Definition of Done.**
+
+- [ ] Integration connected, stub replaced.
+- [ ] Access tested with two accounts (owner, other member, leader, outsider).
+- [ ] Documentation updated.
+
+**Target Branch.** The storage run (Run B).
+
+**Status.** Pending.
+
+### US-23: Crons run from GitHub Actions
+
+**Title & Role.** Automation. Role: System.
+
+**Description.** As the System, I want the daily exchange rate and billing routes called on schedule without Vercel Cron, so that charges keep being generated.
+
+**Acceptance Criteria.**
+
+1. **Given** the workflow `daily-cron.yml`, **When** 04:30 UTC and 05:00 UTC arrive, **Then** it calls `/api/cron/exchange-rate` and `/api/cron/billing-cycle` with `Authorization: Bearer ${{ secrets.CRON_SECRET }}`.
+2. **Given** I need a run now, **When** I start the workflow with `workflow_dispatch`, **Then** both routes run.
+3. **Given** a route answers `502` or `503`, **When** `curl --fail` sees it, **Then** the run is marked failed.
+4. **Given** GitHub starts a run late or skips it, **When** the next run happens, **Then** billing catches up (US-15).
+5. **Given** the repository had no activity for 60 days, **When** GitHub disables the schedule, **Then** I re-enable it (risk 22).
+
+**Technical Notes.**
+
+- Done: the routes, `lib/cron.ts`, the SigV4 admin client and the proxy exemption.
+- Pending: the workflow file, the `CRON_SECRET` GitHub secret and the site URL variable, and a test of the admin client against a deployed backend (the execution role needs `amplifygen3:Connect`, which the default scoped mode grants).
+
+**Definition of Done.**
+
+- [x] Routes and admin client implemented.
+- [ ] Workflow added and tested with `workflow_dispatch`.
+- [ ] Both crons run once on a deployment.
+
+**Target Branch.** The FX and billing run (Run B).
+
+**Status.** Partial.
+
+### US-24: Git branches map to Amplify environments
+
+**Title & Role.** Workflow. Role: developer.
+
+**Description.** As a developer, I want clear rules for branches, migrations and deployments on Amplify, so that nobody breaks `production` with a schema change.
+
+**Acceptance Criteria.**
+
+1. **Given** the branch table in `docs/git-workflow.md`, **When** I push a branch, **Then** I know which environment and backend branch it uses.
+2. **Given** an applied migration, **When** I need a change, **Then** the rules say to add a new file and never edit the old one (`checksum_mismatch`).
+3. **Given** a database change, **When** I commit it, **Then** it is a `db:` commit that touches `migrations/` only.
+
+**Definition of Done.**
+
+- [x] `docs/git-workflow.md` updated.
+
+**Target Branch.** `feat/amplify-gen3-migration`.
+
+**Status.** Done.
+
 ## 6. Risks and open decisions
 
 | # | Topic | Description | Proposed action |
 | --- | --- | --- | --- |
-| 1 | Drift between the remote schema and the repository | The repo migrations were written with assumptions about a remote schema (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)). The remote may also have changes made from the dashboard, and it has not received the Phase 2 hardening or the Phase 3-4 migration. | Compare with `supabase db diff` or `supabase db pull`, apply the pending migrations in order and test with two accounts. |
+| 1 | Drift between the remote schema and the repository | **Closed by phase 5.** The Supabase project is abandoned and the Amplify backend starts from one fresh migration, so there is no remote drift to reconcile. | Keep every schema change in `migrations/` and never edit an applied file (checksum). |
 | 2 | Exchange rate provider | The Cucu BCB endpoint (`https://apibcb.cucu.bo/api/v1/tc/oficial`) is a third-party API with no agreed SLA or terms. The call has a 5 s timeout and the claim limits it to one call per day. | Keep the fallback order (stored rate, then `FX_FALLBACK_RATE`). Watch the `502` runs of the cron. Replace the provider inside `fetchOfficialRate()` if needed. |
-| 3 | Plain-text credentials | `service_credentials.account_password` is not encrypted, and the plain values reach the member's page when RLS unlocks them. | Evaluate Supabase Vault or `pgsodium`. Meanwhile, strict RLS and no logging of credentials. |
+| 3 | Plain-text credentials | `service_credentials.account_password` is not encrypted, and the plain values reach the member's page when RLS unlocks them. A principal with `amplifygen3:Connect` (the Amplify role) reads them too. | Evaluate application-level encryption (for example AWS KMS envelope encryption, decrypting only after RLS returned the row). Meanwhile, strict RLS and no logging of credentials. |
 | 4 | `billing_day` limited to 1..28 | Avoids short months, but a Leader who bills on the 30th or 31st cannot use it. | Accepted for the MVP. Review with real users. |
 | 5 | Time zone | The server runs in UTC and the business operates in `America/La_Paz` (UTC-4, no daylight saving time). | Mitigated: `la_paz_today()` in SQL and `getLaPazDate()` in TypeScript, and the UI formats dates in La Paz. Keep testing day boundaries. |
-| 6 | Vercel Cron limits on Hobby | Only one run per day per cron and no minute-level precision (it may run at any time within the scheduled hour). | Mitigated: the handlers are idempotent and billing catches up on missed days. Upgrade the plan if a higher frequency is needed. |
-| 7 | `proxy.ts` and `/api/cron/*` | The matcher covers `/api/cron/*`, and Vercel Cron has no session. | Mitigated: `updateSession()` returns early for `/api/cron/` and the handlers check `CRON_SECRET`. Verify on the first deployment. |
+| 6 | Cron precision | **Replaced by risk 22.** Vercel Cron on Hobby is gone. The handlers are still idempotent and billing catches up on missed days. | See risk 22. |
+| 7 | `proxy.ts` and `/api/cron/*` | The matcher covers `/api/cron/*`, and the GitHub Actions call has no session. | Mitigated: `updateSession()` returns early for `/api/cron/` and the handlers check `CRON_SECRET`. Verify on the first deployment. |
 | 8 | Integration branch `dev` vs `develop` | `dev` existed (local and remote) with the most recent work. The project convention is `develop`, which was created from `dev`. | Owner's decision: retire `dev` once the remote is confirmed. See [git-workflow](./docs/git-workflow.md). |
-| 9 | CLI local files in git | `supabase/.temp/` is tracked (it includes `linked-project.json`). `.gitignore` lists the files but they were committed earlier. | `git rm --cached` them in Phase 1. |
+| 9 | CLI local files in git | **Closed by phase 5.** `supabase/` (including `.temp/`) was removed. `amplify.local.json` and `.secrets/` are git-ignored. | Do not commit `.secrets/` or `amplify.local.json`. |
 | 10 | Invite link security | Anyone with the `invite_code` can join. The code has 48 bits of randomness and cannot be regenerated. | Option to regenerate the code. Evaluate Leader approval. |
 | 11 | No automated tests in the repository | The SQL was tested with scripts against a throwaway PostgreSQL that are not committed, and the UI was verified by type check, lint and build only. | Commit the SQL tests (`pgTAP` or the scripts) and add end-to-end tests with two accounts. |
 | 12 | Rate locked at creation | The BOB amount of a charge is fixed when the charge is created. If the rate moves during the period, the Member still pays the frozen amount, and a price change only affects future charges. | Intended. Show the applied rate next to every amount (done) and explain it to Leaders. |
@@ -771,20 +998,37 @@ Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 | 14 | Re-subscribing in the same period creates a new `PENDING` | Leaving cancels the subscription and joining again inserts a new row with its own charge for the same period, even if the earlier one was `APPROVED`. The approved money still counts as collected and the new charge as expected. | Decide whether to reuse the earlier approval, or block re-joining until the next period. |
 | 15 | A `billing_day` change shifts the period | `has_approved_payment` and the dashboards compare against the current period start. If the Leader changes the day, an `APPROVED` record of the old start stops unlocking the vault and a new record is created at the next billing run. | Warn in the edit form (done). Consider blocking the change while payments are approved. |
 | 16 | US-03 profile and WhatsApp phone UI pending | `profiles.whatsapp_phone` exists but nothing lets a user set it, so reminder links open the contact picker. | Build the profile screen and `updateProfileAction` (US-03). |
-| 17 | The first migration breaks a fresh `db reset` | The backfill of `20261123000000_phase2_groups_services.sql` inserts `profiles.email`, but that migration creates `profiles` without the column (it is added later by `20261124000001`). On a database with no `profiles` table the statement fails. | Fix the backfill or add `email` to the `create table` before anyone resets a clean database. |
+| 17 | The first migration breaks a fresh `db reset` | **Closed by phase 5.** The Supabase migrations are gone. The new single migration was applied to an empty database (PostgreSQL 17 and the local Amplify backend). | None. |
 | 18 | A Leader cannot subscribe to their own service from the UI | The database lets a Leader subscribe and approve their own payment, but the group page of a Leader has no catalog. | Decide whether Leaders should be able to join their own services. |
+| 19 | Amplify Gen 3 is new | Gen 3 was released on 2026-11-30. The CLI, the SDKs (`@aws-amplifygen3/*` 1.0.0) and the docs are young, and behavior can change. We already hit two undocumented details: `auth.uid()` is not null for `service_role`, and pnpm 11+ ignores `.npmrc`. | Pin exact SDK versions (done), test every upgrade on `preview` first, read the document history before upgrading. |
+| 20 | Short tokens and cookie sessions | The JWT lasts 15 minutes (the session 7 days), and with a deployed backend the session cookie is written by script and is not HTTP-only. A long server action that runs after the JWT expires gets `401`. | Keep requests short. The server fetches the JWT per request. Keep XSS surface small. |
+| 21 | Data API limits | A read returns at most 1,000 rows, `authenticated` statements time out at 8 s (`anon` 3 s), server functions have 60 s and the proxy 10 s. The history query and the dashboards can hit them as groups grow. | Page with `.range()`, index the policy columns, move heavy reads to RPCs. Review in Run B. |
+| 22 | Cron reliability | Amplify has no scheduler. GitHub scheduled workflows can start late or be skipped, and GitHub disables them after 60 days without repository activity. | Handlers are idempotent and billing catches up. Failed `curl --fail` runs are visible in Actions. Keep activity or re-enable the schedule. Evaluate EventBridge Scheduler plus Lambda if reliability matters more. |
+| 23 | Storage access lives in app code | The S3 integration lets the server read every object. A missing RLS read before presigning would leak files, and the bucket cannot enforce size or type. | Only use the helpers in `lib/storage/`, read the owning row as the user first, test with two accounts, keep the magic-byte check. |
+| 24 | Users and data per backend branch | Every backend branch has its own users and database. A user created in `preview` does not exist in `production`, and a new feature branch starts empty. | Document it for testers. Use `aws amplifygen3 backend seed` or test users for previews. Delete stale branches with `aws amplifygen3 branch delete`. |
+| 25 | Build and install policies | The Amplify build installs the latest pnpm. pnpm 12 rejects lockfile entries published less than 24 hours ago (`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`). The lockfile committed on 2026-12-10 has `@aws-sdk/*` entries published at about 19:40 UTC on 2026-12-09, so a frozen install fails until about 2026-12-10 20:00 UTC. pnpm 11+ also needs `nodeLinker` and `allowBuilds` in `pnpm-workspace.yaml` (done). | Do not deploy before that time, or re-lock after the packages are older. Do not relax `minimumReleaseAge` permanently. Pin the pnpm version with `packageManager` if builds become flaky. |
+| 26 | Destructive SQL deploys without a prompt | A migration with `drop table`, `drop column`, `truncate` or a type change runs in `production` without confirmation. | Test on `preview`, `aws amplifygen3 db dump` first, review every `db:` commit. |
+| 27 | Rollback does not roll back the database | `aws amplifygen3 rollback` (or a failed build) leaves the migrations applied. | Keep each migration compatible with the previous code (add before use, drop after). Restore from backups only as a last resort (new backend branch). |
+| 28 | Free-plan pause and cold starts | A backend unused for 7 days is paused on the free plan and a request does not wake it. After 5 idle minutes the backend sleeps and the first request is slower. | `aws amplifygen3 backend resume`. Consider a paid plan before launch. |
+| 29 | Auth email sender | The shared sender sends about 100 auth emails per day per AWS account and Region, and drops reserved test domains. Verification and reset emails depend on it. | Configure custom SMTP (`platform.customEmail.smtp`) before real users. |
+| 30 | Anyone can sign up | Email sign-up is open, so `authenticated` only means "has an account". | Policies check membership and ownership, never only the role (done). Use `disableSignUp` if the app becomes invite-only. |
+| 31 | Over-broad `amplifygen3:Connect` | Any principal with this permission on a branch is `service_role` there and bypasses RLS. | Give it only to the environment's execution role, one role per environment, review IAM. |
+| 32 | `supabase` variable names and starter pages | Call sites still call the data client `supabase`, and the starter home, `/protected` and tutorial components still mention Supabase. | Rename and clean in Run B. |
 
 ## 7. Environment variables
 
-Names only. Values go in `.env.local` (not committed) and in the Vercel configuration.
+Names only. Values go in `.env.local` (not committed), in Amplify (`aws amplifygen3 var set`, the S3 integration) and in GitHub. Every variable has a comment in `.env.example`. A variable set with `var set` applies from the next deployment of that environment.
 
-| Variable | Purpose | Exposure | In `.env.example` |
-| --- | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. | Public | Yes |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key (subject to RLS). | Public | Yes |
-| `NEXT_PUBLIC_SITE_URL` | Absolute URL of the deployed site, no trailing slash. Used in WhatsApp reminder links. Falls back to the request host. | Public | Yes |
-| `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` | Google OAuth client secret. | Server only | Yes |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service role key for `getAdminClient()` (crons, exchange rate, receipt cleanup). Bypasses RLS. | Server only | Yes |
-| `CRON_SECRET` | Secret that authenticates Vercel Cron calls to `/api/cron/*`. | Server only | Yes |
-| `FX_API_URL` | URL of the USD to BOB provider. Optional, default `https://apibcb.cucu.bo/api/v1/tc/oficial`. | Server only | Yes |
-| `FX_FALLBACK_RATE` | Last-resort rate when the provider fails and no rate is stored. Optional, default 6.96 (see risk 13). | Server only | Yes |
+| Variable | Purpose | Exposure | Where it is set | In `.env.example` |
+| --- | --- | --- | --- | --- |
+| `AMPLIFY_BACKEND_URL` | URL of the backend branch (no path). Inlined into the browser bundle by `next.config.ts`. | Public | Set by Amplify on every deployment. Locally: `aws amplifygen3 backend info` or `local run`. Do not set it with `var set`. | Yes |
+| `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Publishable key of the branch (role `anon`, or `authenticated` with a user token). Subject to RLS. | Public | Set by Amplify on every deployment. Same notes as the URL. | Yes |
+| `NEXT_PUBLIC_SITE_URL` | Absolute URL of the deployed site, no trailing slash. Used in WhatsApp reminder links and as `metadataBase`. Falls back to the request host. | Public (build time) | `aws amplifygen3 var set NEXT_PUBLIC_SITE_URL <url> --env <env>` | Yes |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret, read by the backend through `${env:GOOGLE_CLIENT_SECRET}` in `amplify.jsonc`. | Backend only | `printf %s "$VALUE" \| aws amplifygen3 var set GOOGLE_CLIENT_SECRET --secret --scope BACKEND --env <env>`. Locally: `.secrets/client_secrets.env`. | Yes |
+| `BUCKET_NAME`, `BUCKET_REGION` | The S3 bucket and its Region. | Server only | Set by the S3 integration (`aws amplifygen3 integration connect s3`). | Yes |
+| `CRON_SECRET` | Secret that authenticates the GitHub Actions calls to `/api/cron/*`. | Server only | Amplify secret (`var set CRON_SECRET --secret`) and the GitHub repository secret `CRON_SECRET`, same value. | Yes |
+| `FX_API_URL` | URL of the USD to BOB provider. Optional, default `https://apibcb.cucu.bo/api/v1/tc/oficial`. | Server only | `aws amplifygen3 var set FX_API_URL <url> --env <env>` | Yes |
+| `FX_FALLBACK_RATE` | Last-resort rate when the provider fails and no rate is stored. Optional, default 6.96 (see risk 13). | Server only | `aws amplifygen3 var set FX_FALLBACK_RATE <rate> --env <env>` | Yes |
+| `AWS_REGION` | Region used to sign the admin client's requests. | Server only | Set by the Amplify runtime (a reserved name). Only set it yourself in `.env.local` for local runs with AWS credentials. | Yes |
+
+The Google client ID is not a variable: it is a plain value in `amplify.jsonc` (`REPLACE_WITH_GOOGLE_CLIENT_ID...` until the OAuth client exists). The GitHub Actions workflow also needs the site URL as a repository variable.
