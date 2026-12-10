@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { safeNext } from "@/lib/groups";
 import { type EmailOtpType } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { type NextRequest } from "next/server";
@@ -7,10 +8,8 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const token_hash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
-  const nextParam = searchParams.get("next") ?? "/";
-  // Only allow relative paths to avoid open redirects
-  const next =
-    nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/";
+  // Only allow same-origin relative paths to avoid open redirects
+  const next = safeNext(searchParams.get("next"), "/");
 
   if (token_hash && type) {
     const supabase = await createClient();
