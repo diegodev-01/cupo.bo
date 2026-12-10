@@ -1,616 +1,618 @@
-# cupo.bo: Planificación
+# cupo.bo: Planning
 
-Documento de planificación del producto: visión, estado actual, roadmap por fases e historias de usuario. Los detalles técnicos están en [`docs/architecture.md`](./docs/architecture.md). La convención de ramas y commits está en [`docs/git-workflow.md`](./docs/git-workflow.md).
+Product planning document: vision, current status, phased roadmap and user stories. The technical details are in [`docs/architecture.md`](./docs/architecture.md). The branch and commit conventions are in [`docs/git-workflow.md`](./docs/git-workflow.md).
 
-## Contenido
+## Contents
 
-1. [Visión del proyecto](#1-visión-del-proyecto)
-2. [Resumen de arquitectura](#2-resumen-de-arquitectura)
-3. [Estado actual](#3-estado-actual)
-4. [Roadmap por fases](#4-roadmap-por-fases)
-5. [Historias de usuario](#5-historias-de-usuario)
-6. [Riesgos y decisiones abiertas](#6-riesgos-y-decisiones-abiertas)
-7. [Variables de entorno](#7-variables-de-entorno)
+1. [Project vision](#1-project-vision)
+2. [Architecture summary](#2-architecture-summary)
+3. [Current status](#3-current-status)
+4. [Phased roadmap](#4-phased-roadmap)
+5. [User stories](#5-user-stories)
+6. [Risks and open decisions](#6-risks-and-open-decisions)
+7. [Environment variables](#7-environment-variables)
 
-## 1. Visión del proyecto
+## 1. Project vision
 
-**Problema.** En Bolivia, repartir una suscripción (streaming, IA, almacenamiento) entre amigos o familia es incómodo. No hay una pasarela de pagos accesible para este caso. Quien administra la cuenta lleva el control en WhatsApp y hojas de cálculo, cobra por QR bancario, pide capturas de pantalla y comparte la contraseña por chat. Además, el precio del servicio está en dólares y el pago es en bolivianos.
+**Problem.** In Bolivia, splitting a subscription (streaming, AI, storage) among friends or family is awkward. There is no accessible payment gateway for this case. Whoever manages the account keeps track in WhatsApp and spreadsheets, collects payments through a bank QR, asks for screenshots and shares the password over chat. On top of that, the service is priced in dollars while payment is made in bolivianos.
 
-**Solución.** cupo.bo ordena ese flujo sin intermediar el dinero:
+**Solution.** cupo.bo organizes that flow without handling the money:
 
-1. El **líder** crea un grupo, invita a personas con un enlace y publica un servicio con su precio por cupo en USD, el número de cupos, el día de cobro y su **QR bancario**.
-2. Cada **miembro** se suscribe a los servicios que quiere. La app calcula el monto en BOB con el tipo de cambio del día.
-3. El miembro paga desde la app de su banco (fuera del sistema) y **sube el comprobante**.
-4. El líder revisa el comprobante y lo **aprueba o rechaza** de forma manual.
-5. Al aprobarse el pago, el miembro ve las **credenciales** del servicio. Antes de eso, la base de datos no las entrega (RLS).
-6. Cada mes el sistema genera los cobros nuevos, y el líder envía recordatorios por **WhatsApp** con un enlace `wa.me`.
+1. The **Leader** creates a group, invites people with a link and publishes a service with its price per seat in USD, the number of seats, the billing day and their **bank QR**.
+2. Each **Member** subscribes to the services they want. The app calculates the amount in BOB using the day's exchange rate.
+3. The Member pays from their bank app (outside the system) and **uploads the receipt**.
+4. The Leader reviews the receipt and **approves or rejects** it manually.
+5. Once the payment is approved, the Member sees the service **credentials**. Before that, the database does not return them (RLS).
+6. Each month the system generates the new charges, and the Leader sends reminders through **WhatsApp** with a `wa.me` link.
 
-La app no procesa ni retiene dinero. Solo registra, valida y desbloquea.
+The app does not process or hold money. It only records, validates and unlocks.
 
-## 2. Resumen de arquitectura
+## 2. Architecture summary
 
-Detalle completo en [`docs/architecture.md`](./docs/architecture.md).
+Full details in [`docs/architecture.md`](./docs/architecture.md).
 
-**Stack.** Next.js 16 (App Router, sin `src/`), React, Tailwind CSS 3, shadcn/ui, Supabase (Auth, Postgres con RLS, Storage) y Vercel (hosting y Cron).
+**Stack.** Next.js 16 (App Router, no `src/`), React, Tailwind CSS 3, shadcn/ui, Supabase (Auth, Postgres with RLS, Storage) and Vercel (hosting and Cron).
 
-**Tres clientes Supabase y sus reglas.**
+**Three Supabase clients and their rules.**
 
-| Cliente | Archivo | Clave | Regla |
+| Client | File | Key | Rule |
 | --- | --- | --- | --- |
-| Navegador | `lib/supabase/client.ts` | Publishable | Singleton, solo en Client Components. |
-| Servidor | `lib/supabase/server.ts` | Publishable + cookies | Fábrica asíncrona nueva en cada petición (`await cookies()`). Nunca global. |
-| Admin | `lib/supabase/admin.ts` (pendiente) | `SUPABASE_SERVICE_ROLE_KEY` | `getAdminClient()` singleton. `import 'server-only'`. Solo crons. Omite RLS. |
+| Browser | `lib/supabase/client.ts` | Publishable | Singleton, only in Client Components. |
+| Server | `lib/supabase/server.ts` | Publishable + cookies | New async factory on every request (`await cookies()`). Never global. |
+| Admin | `lib/supabase/admin.ts` (pending) | `SUPABASE_SERVICE_ROLE_KEY` | `getAdminClient()` singleton. `import 'server-only'`. Crons only. Bypasses RLS. |
 
-**`proxy.ts`.** En Next.js 16 `middleware` pasó a llamarse `proxy`. El `proxy.ts` de la raíz delega en `updateSession()` (`lib/supabase/proxy.ts`), que refresca la sesión con `getClaims()` y protege las rutas. Son públicas `/auth/*` y `/join/[inviteCode]`.
+**`proxy.ts`.** In Next.js 16 `middleware` was renamed to `proxy`. The root `proxy.ts` delegates to `updateSession()` (`lib/supabase/proxy.ts`), which refreshes the session with `getClaims()` and protects routes. `/auth/*` and `/join/[inviteCode]` are public.
 
-**Storage.** Dos buckets privados, `service-qrs` y `payment-receipts`, siempre con URLs firmadas.
+**Storage.** Two private buckets, `service-qrs` and `payment-receipts`, always accessed with signed URLs.
 
-**Vercel Cron.** Dos rutas, `/api/cron/exchange-rate` y `/api/cron/billing-cycle`, protegidas con `Authorization: Bearer ${CRON_SECRET}` y ejecutadas una vez al día (compatible con el plan Hobby).
+**Vercel Cron.** Two routes, `/api/cron/exchange-rate` and `/api/cron/billing-cycle`, protected with `Authorization: Bearer ${CRON_SECRET}` and run once a day (compatible with the Hobby plan).
 
-## 3. Estado actual
+## 3. Current status
 
-Auditoría del código en la rama `dev`.
+Code audit on the `dev` branch.
 
-| Área | Estado | Notas |
+| Area | Status | Notes |
 | --- | --- | --- |
-| Registro con email y contraseña | ✅ | Con confirmación de contraseña. |
-| Google OAuth | ✅ | Botones en login y registro. |
-| Rutas de autenticación | ✅ | `/auth/callback` (protege contra open redirect), `/auth/confirm`, forgot-password, update-password y logout. |
-| `proxy.ts` y `updateSession()` | ✅ | Refresca sesión con `getClaims()`. Públicas: `/auth/*` y `/join/[inviteCode]`. |
-| Clientes `client.ts` y `server.ts` | ✅ | Singleton de navegador y fábrica asíncrona por petición. |
-| Grupos (Fase 2) | ⚠️ | `createGroupAction`, `joinGroupAction` (upsert en `group_id,user_id` con `ignoreDuplicates`), `/dashboard`, `/dashboard/groups/[groupId]`, `/join/[inviteCode]`, `CreateGroupForm`, `CopyInviteLink`, `lib/groups.ts`. |
-| RPC `get_group_by_invite` | ⚠️ | Devuelve `id`, `name`, `owner_name`, `member_count`. Existe en la migración del repo, pendiente de reconciliar con el remoto. |
-| Servicios con QR (Fase 2) | ⚠️ | `createServiceAction` sube el QR a `service-qrs` en `{user_id}/{groupId}-{uuid}.{ext}` (png, jpeg, webp, máximo 5 MB), usa URLs firmadas de 1 h y guarda credenciales. `CreateServiceForm`. |
-| Tipo de cambio (lectura) | ⚠️ | `lib/exchange-rate.ts` lee el último USD→BOB de la base. Nada lo escribe todavía. |
-| Migraciones versionadas | ⚠️ | Existe `supabase/migrations/20261123000000_phase2_groups_services.sql` (commit `6719bdd`), pero es un borrador con supuestos y difiere del esquema objetivo (ver [arquitectura](./docs/architecture.md#migración-existente-y-diferencias-con-el-esquema-objetivo)). No hay `supabase/config.toml`. `supabase/.temp/` está versionado. |
-| `lib/supabase/admin.ts` | ❌ | No existe. |
-| Tipos generados (`lib/supabase/database.types.ts`) | ❌ | No existen. |
-| `profiles` completo y trigger | ⚠️ | La migración crea `profiles(id, full_name)` y `handle_new_user`. Faltan `avatar_url`, `whatsapp_phone` y timestamps. |
-| `service_subscriptions` y `payment_records` | ❌ | No existen. La migración actual usa una tabla `payments` provisional. |
-| Bucket `payment-receipts` | ❌ | No existe. |
-| RLS de credenciales por estado de pago | ⚠️ | La migración usa `payments` y el mes calendario, no `has_approved_payment`. |
-| `vercel.json` y rutas `/api/cron/*` | ❌ | No existen. |
-| `.env.example` | ⚠️ | Solo tiene `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` y `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET`. Faltan `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` y `FX_API_URL`. |
-| Validación de entrada (zod) | ❌ | Sin librería de validación. |
-| Tests | ❌ | No hay. |
-| Convención de commits | ❌ | Los commits actuales no siguen Conventional Commits. |
+| Sign-up with email and password | ✅ | With password confirmation. |
+| Google OAuth | ✅ | Buttons on login and sign-up. |
+| Authentication routes | ✅ | `/auth/callback` (protects against open redirect), `/auth/confirm`, forgot-password, update-password and logout. |
+| `proxy.ts` and `updateSession()` | ✅ | Refreshes the session with `getClaims()`. Public: `/auth/*` and `/join/[inviteCode]`. |
+| `client.ts` and `server.ts` clients | ✅ | Browser singleton and async per-request factory. |
+| Groups (Phase 2) | ⚠️ | `createGroupAction`, `joinGroupAction` (upsert on `group_id,user_id` with `ignoreDuplicates`), `/dashboard`, `/dashboard/groups/[groupId]`, `/join/[inviteCode]`, `CreateGroupForm`, `CopyInviteLink`, `lib/groups.ts`. |
+| `get_group_by_invite` RPC | ⚠️ | Returns `id`, `name`, `owner_name`, `member_count`. It exists in the repo migration, pending reconciliation with the remote. |
+| Services with QR (Phase 2) | ⚠️ | `createServiceAction` uploads the QR to `service-qrs` at `{user_id}/{groupId}-{uuid}.{ext}` (png, jpeg, webp, 5 MB maximum), uses 1 h signed URLs and stores the credentials. `CreateServiceForm`. |
+| Exchange rate (read) | ⚠️ | `lib/exchange-rate.ts` reads the latest USD→BOB rate from the database. Nothing writes it yet. |
+| Versioned migrations | ⚠️ | `supabase/migrations/20261123000000_phase2_groups_services.sql` exists (commit `6719bdd`), but it is a draft built on assumptions and differs from the target schema (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)). There is no `supabase/config.toml`. `supabase/.temp/` is tracked in git. |
+| `lib/supabase/admin.ts` | ❌ | Does not exist. |
+| Generated types (`lib/supabase/database.types.ts`) | ❌ | Do not exist. |
+| Complete `profiles` and trigger | ⚠️ | The migration creates `profiles(id, full_name)` and `handle_new_user`. `avatar_url`, `whatsapp_phone` and timestamps are missing. |
+| `service_subscriptions` and `payment_records` | ❌ | Do not exist. The current migration uses a provisional `payments` table. |
+| `payment-receipts` bucket | ❌ | Does not exist. |
+| Credentials RLS by payment status | ⚠️ | The migration uses `payments` and the calendar month, not `has_approved_payment`. |
+| `vercel.json` and `/api/cron/*` routes | ❌ | Do not exist. |
+| `.env.example` | ⚠️ | Only has `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET`. `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and `FX_API_URL` are missing. |
+| Input validation (zod) | ❌ | No validation library. |
+| Tests | ❌ | None. |
+| Commit convention | ❌ | Current commits do not follow Conventional Commits. |
 
-## 4. Roadmap por fases
+## 4. Phased roadmap
 
-Estados: ✅ hecho, ⚠️ parcial, ⏳ pendiente.
+Statuses: ✅ done, ⚠️ partial, ⏳ pending.
 
-### Fase 1: Auth, Perfiles y Fundación RLS
+### Phase 1: Auth, Profiles and RLS Foundation
 
-- **Estado:** ⚠️ Casi completa.
-- **Objetivo:** que cualquier persona pueda registrarse, tener un perfil con su WhatsApp, y que el esquema de base de datos viva versionado en el repositorio con la base de RLS lista.
-- **Alcance:** autenticación (hecha), perfil, migraciones, funciones auxiliares RLS, cliente admin, tipos y variables de entorno.
-- **Entregables pendientes:**
-  - Migraciones versionadas y `supabase/config.toml`, reconciliadas con el esquema remoto.
-  - Tabla `profiles` completa (`avatar_url`, `whatsapp_phone`, `updated_at`) y trigger `handle_new_user`.
-  - Funciones `is_group_member`, `is_group_leader` y `has_approved_payment` con `search_path = ''`.
-  - `lib/supabase/admin.ts` con `getAdminClient()`.
-  - Tipos generados en `lib/supabase/database.types.ts`.
-  - `.env.example` actualizado y `supabase/.temp/` fuera de git.
-- **Rama:** `feat/phase-1-schema-migrations`.
-- **Historias:** HUS-01 ✅, HUS-02 ✅, HUS-03 ⏳.
+- **Status:** ⚠️ Almost complete.
+- **Goal:** anyone can sign up and have a profile with their WhatsApp number, and the database schema lives versioned in the repository with the RLS foundation in place.
+- **Scope:** authentication (done), profile, migrations, RLS helper functions, admin client, types and environment variables.
+- **Pending deliverables:**
+  - Versioned migrations and `supabase/config.toml`, reconciled with the remote schema.
+  - Complete `profiles` table (`avatar_url`, `whatsapp_phone`, `updated_at`) and `handle_new_user` trigger.
+  - `is_group_member`, `is_group_leader` and `has_approved_payment` functions with `search_path = ''`.
+  - `lib/supabase/admin.ts` with `getAdminClient()`.
+  - Generated types in `lib/supabase/database.types.ts`.
+  - Updated `.env.example` and `supabase/.temp/` removed from git.
+- **Branch:** `feat/phase-1-schema-migrations`.
+- **Stories:** US-01 ✅, US-02 ✅, US-03 ⏳.
 
-### Fase 2: Grupos, Invitaciones y Servicios con QR
+### Phase 2: Groups, Invitations and Services with QR
 
-- **Estado:** ⚠️ Parcial.
-- **Objetivo:** que un líder cree un grupo, invite gente y publique servicios con su QR.
-- **Alcance:** acciones y páginas existentes, más SQL versionado, RLS y validación.
-- **Entregables pendientes:**
-  - SQL versionado de `groups`, `group_members`, `group_services`, `service_credentials`, RPC `get_group_by_invite` y bucket `service-qrs` con sus políticas.
-  - RLS conforme al esquema objetivo (la unión a un grupo solo por RPC o Server Action).
-  - Validación de entrada con `zod` en las Server Actions.
-- **Ramas:** `feat/phase-2-groups-and-services`, o sub-ramas por historia si el trabajo se divide.
-- **Historias:** HUS-04 ⚠️, HUS-05 ⚠️, HUS-06 ⚠️.
+- **Status:** ⚠️ Partial.
+- **Goal:** a Leader creates a group, invites people and publishes services with their QR.
+- **Scope:** existing actions and pages, plus versioned SQL, RLS and validation.
+- **Pending deliverables:**
+  - Versioned SQL for `groups`, `group_members`, `group_services`, `service_credentials`, the `get_group_by_invite` RPC and the `service-qrs` bucket with its policies.
+  - RLS that matches the target schema (joining a group only through an RPC or Server Action).
+  - Input validation with `zod` in the Server Actions.
+- **Branches:** `feat/phase-2-groups-and-services`, or per-story sub-branches if the work is split.
+- **Stories:** US-04 ⚠️, US-05 ⚠️, US-06 ⚠️.
 
-### Fase 3: Suscripciones flexibles, Comprobantes, Validación del Líder y Bóveda
+### Phase 3: Flexible Subscriptions, Receipts, Leader Review and Credentials Vault
 
-- **Estado:** ⏳ Pendiente.
-- **Objetivo:** que cada miembro elija a qué servicios se suscribe, pague, suba su comprobante y, tras la aprobación del líder, acceda a las credenciales.
-- **Alcance:** `service_subscriptions`, `payment_records`, bucket `payment-receipts`, trigger `enforce_payment_transition`, RLS de credenciales y las pantallas asociadas.
-- **Ramas:**
+- **Status:** ⏳ Pending.
+- **Goal:** each Member chooses which services to subscribe to, pays, uploads their receipt and, after the Leader approves it, gets access to the credentials.
+- **Scope:** `service_subscriptions`, `payment_records`, the `payment-receipts` bucket, the `enforce_payment_transition` trigger, credentials RLS and the related screens.
+- **Branches:**
   - `feat/phase-3-subscriptions`
   - `feat/phase-3-receipt-upload`
   - `feat/phase-3-leader-review`
   - `feat/phase-3-credentials-vault`
-- **Historias:** HUS-07, HUS-08, HUS-09, HUS-10.
+- **Stories:** US-07, US-08, US-09, US-10.
 
-### Fase 4: Cron de tipo de cambio, ciclo de facturación mensual y recordatorios
+### Phase 4: Exchange Rate Cron, Monthly Billing Cycle and Reminders
 
-- **Estado:** ⏳ Pendiente.
-- **Objetivo:** automatizar el tipo de cambio y los cobros mensuales, y facilitar los recordatorios.
-- **Alcance:** `vercel.json`, dos rutas `/api/cron/*`, exclusión de `/api/cron` en `proxy.ts` y enlaces de WhatsApp.
-- **Ramas:**
+- **Status:** ⏳ Pending.
+- **Goal:** automate the exchange rate and the monthly charges, and make reminders easier.
+- **Scope:** `vercel.json`, two `/api/cron/*` routes, excluding `/api/cron` in `proxy.ts` and WhatsApp links.
+- **Branches:**
   - `feat/phase-4-exchange-rate-cron`
   - `feat/phase-4-billing-cycle`
   - `feat/phase-4-whatsapp-reminders`
-- **Historias:** HUS-11, HUS-12.
+- **Stories:** US-11, US-12.
 
-## 5. Historias de usuario
+## 5. User stories
 
-**Definición de terminado común.** Cada historia incluye su propia lista. Todas comparten estos mínimos: lint y build pasan, la migración está versionada si hay cambios de base de datos, y la documentación está actualizada.
+**Common Definition of Done.** Each story includes its own list. All of them share these minimums: lint and build pass, the migration is versioned if there are database changes, and the documentation is up to date.
 
----
-
-## Fase 1: Auth, Perfiles y Fundación RLS
-
-### HUS-01: Registro con email y contraseña con confirmación
-
-**Título y rol.** Registro de usuario. Rol: visitante.
-
-**Descripción.** Como visitante, quiero registrarme con mi correo y una contraseña que debo confirmar, para tener una cuenta en cupo.bo.
-
-**Criterios de aceptación.**
-
-1. **Dado** que estoy en `/auth/sign-up`, **cuando** envío un correo válido y dos contraseñas iguales, **entonces** se crea la cuenta y veo `/auth/sign-up-success` con la indicación de revisar mi correo.
-2. **Dado** que las dos contraseñas no coinciden, **cuando** envío el formulario, **entonces** veo un error y no se crea ninguna cuenta.
-3. **Dado** que abro el enlace de confirmación del correo, **cuando** llega a `/auth/callback` (o a `/auth/confirm` si la plantilla de correo usa `token_hash`), **entonces** mi cuenta queda confirmada y entro a la app (o a la ruta interna indicada en `next`).
-4. **Dado** que ya tengo sesión, **cuando** visito `/auth/sign-up`, **entonces** el proxy me redirige a `/dashboard`.
-5. **Caso de seguridad.** **Dado** un enlace de confirmación con un `next` externo (por ejemplo `https://sitio-malicioso.com`), **cuando** se procesa, **entonces** se ignora el destino externo y se redirige a la raíz `/` de la app.
-
-**Notas técnicas.**
-
-- Páginas y componentes: `app/auth/sign-up/page.tsx`, `components/sign-up-form.tsx`, `app/auth/confirm/route.ts`.
-- Cliente: `lib/supabase/client.ts` (`auth.signUp`).
-- El trigger `handle_new_user` crea la fila de `profiles` (ver HUS-03).
-
-**DoD.**
-
-- [x] Registro con confirmación de contraseña funcionando.
-- [x] Ruta `/auth/confirm` operativa.
-- [x] Lint y build pasan.
-- [ ] Prueba manual del caso de `next` externo documentada.
-
-**Rama objetivo.** `develop` (ya integrado en `dev`).
-
-**Estado.** Hecho.
-
-### HUS-02: Login con Google OAuth
-
-**Título y rol.** Acceso con Google. Rol: visitante.
-
-**Descripción.** Como visitante, quiero iniciar sesión con mi cuenta de Google, para entrar sin crear otra contraseña.
-
-**Criterios de aceptación.**
-
-1. **Dado** que estoy en `/auth/login`, **cuando** pulso "Continuar con Google" y acepto, **entonces** vuelvo a `/auth/callback`, se crea mi sesión y entro a la app.
-2. **Dado** que intenté entrar a `/join/[inviteCode]` sin sesión, **cuando** inicio sesión con Google, **entonces** regreso al enlace de invitación.
-3. **Dado** que cancelo en la pantalla de Google, **cuando** vuelvo a la app, **entonces** veo `/auth/error` y no queda sesión creada.
-4. **Caso de seguridad.** **Dado** un parámetro `next` que apunta a otro dominio o empieza con `//`, **cuando** `/auth/callback` lo procesa, **entonces** se descarta el valor y se redirige a la raíz `/` de la app.
-
-**Notas técnicas.**
-
-- `app/auth/callback/route.ts` (intercambia el código por sesión y valida `next`), `components/login-form.tsx`, `components/sign-up-form.tsx`.
-- Variable `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` y proveedor Google configurados en Supabase.
-- La URL de callback debe estar en la lista de redirecciones permitidas de Supabase.
-
-**DoD.**
-
-- [x] Login con Google funcionando en login y registro.
-- [x] `/auth/callback` protegido contra open redirect.
-- [x] Lint y build pasan.
-- [ ] URLs de redirección de producción verificadas en Supabase.
-
-**Rama objetivo.** `develop` (ya integrado en `dev`).
-
-**Estado.** Hecho.
-
-### HUS-03: Perfil con nombre y WhatsApp, y fundación RLS
-
-**Título y rol.** Perfil de usuario. Rol: usuario autenticado.
-
-**Descripción.** Como usuario autenticado, quiero tener un perfil con mi nombre y mi número de WhatsApp, para que mi líder pueda contactarme, y quiero que la base de datos proteja mis datos desde el primer día.
-
-**Criterios de aceptación.**
-
-1. **Dado** que me registro por cualquier método, **cuando** se crea mi usuario en `auth.users`, **entonces** el trigger `handle_new_user` crea mi fila en `profiles` con `full_name` tomado de los metadatos o del correo.
-2. **Dado** que estoy en mi perfil, **cuando** guardo un número en formato E.164 (por ejemplo `+59171234567`), **entonces** se guarda en `whatsapp_phone`.
-3. **Dado** que ingreso un número inválido (por ejemplo `71234567` sin prefijo), **cuando** guardo, **entonces** veo un error de validación y no se modifica nada.
-4. **Dado** que existen los usuarios A y B sin grupo en común, **cuando** A consulta `profiles`, **entonces** solo recibe su propia fila.
-5. **Dado** que A y B comparten un grupo, **cuando** A consulta `profiles`, **entonces** recibe su fila y la de B.
-6. **Caso de seguridad.** **Dado** el usuario A, **cuando** intenta hacer `UPDATE` sobre el perfil de B, **entonces** RLS rechaza la operación (0 filas afectadas).
-
-**Notas técnicas.**
-
-- Tabla `profiles`: `id` (FK a `auth.users.id`, `ON DELETE CASCADE`), `full_name`, `avatar_url`, `whatsapp_phone`, `created_at`, `updated_at`.
-- Trigger `handle_new_user` en `auth.users` y backfill de usuarios existentes.
-- Funciones `SECURITY DEFINER` con `set search_path = ''`: `is_group_member`, `is_group_leader`, `has_approved_payment`.
-- RLS de `profiles`: lectura y actualización propias, lectura de perfiles que comparten grupo.
-- Server Action `updateProfileAction` con validación `zod` (E.164).
-- `lib/supabase/admin.ts` (`getAdminClient()`, `import 'server-only'`), `lib/supabase/database.types.ts` generado y `.env.example` actualizado.
-- Reconciliar con el remoto: la migración existente tiene `profiles` con lectura abierta (`using (true)`) y sin `whatsapp_phone`.
-
-**DoD.**
-
-- [ ] Migración versionada de `profiles`, trigger y helpers.
-- [ ] RLS probado con 2 usuarios (propio, compartido y ajeno).
-- [ ] `supabase/config.toml` agregado y `supabase/.temp/` fuera de git.
-- [ ] Tipos regenerados (`chore(types)` en commit aparte).
-- [ ] `.env.example` con `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` y `FX_API_URL`.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
-
-**Rama objetivo.** `feat/phase-1-schema-migrations`.
-
-**Estado.** Pendiente.
+**Terminology.** A *charge* is a `payment_records` row for one subscription and one billing period. Quoted button labels and messages in the stories (for example "Subscribe") are sample UI copy.
 
 ---
 
-## Fase 2: Grupos, Invitaciones y Servicios con QR
+## Phase 1: Auth, Profiles and RLS Foundation
 
-### HUS-04: El líder crea un grupo
+### US-01: Sign-up with email and password confirmation
 
-**Título y rol.** Creación de grupo. Rol: líder.
+**Title & Role.** User sign-up. Role: visitor.
 
-**Descripción.** Como usuario autenticado, quiero crear un grupo, para administrar los servicios compartidos con mis conocidos y convertirme en su líder.
+**Description.** As a visitor, I want to sign up with my email and a password that I must confirm, so that I have an account on cupo.bo.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que estoy en `/dashboard`, **cuando** envío un nombre válido en `CreateGroupForm`, **entonces** se crea el grupo con un `invite_code` único y entro a `/dashboard/groups/[groupId]`.
-2. **Dado** que el grupo se creó, **cuando** reviso `group_members`, **entonces** existe una fila con mi `user_id` y `role = 'LEADER'`, creada por el trigger y no por la aplicación.
-3. **Dado** que envío un nombre vacío o de más de 60 caracteres, **cuando** guardo, **entonces** veo un error de validación y no se crea nada.
-4. **Dado** que tengo varios grupos, **cuando** abro `/dashboard`, **entonces** veo solo los grupos de los que soy miembro.
-5. **Caso de seguridad.** **Dado** el usuario A, **cuando** intenta insertar un grupo con `owner_id` de B, **entonces** RLS rechaza la operación.
+1. **Given** I am on `/auth/sign-up`, **When** I submit a valid email and two matching passwords, **Then** the account is created and I see `/auth/sign-up-success` with a prompt to check my email.
+2. **Given** the two passwords do not match, **When** I submit the form, **Then** I see an error and no account is created.
+3. **Given** I open the confirmation link from the email, **When** it reaches `/auth/callback` (or `/auth/confirm` if the email template uses `token_hash`), **Then** my account is confirmed and I enter the app (or the internal route given in `next`).
+4. **Given** I already have a session, **When** I visit `/auth/sign-up`, **Then** the proxy redirects me to `/dashboard`.
+5. **Security case.** **Given** a confirmation link with an external `next` (for example `https://malicious-site.com`), **When** it is processed, **Then** the external destination is ignored and I am redirected to the app root `/`.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Tablas: `groups`, `group_members` (trigger de inserción del dueño como `LEADER`).
-- Server Action: `createGroupAction` (`app/actions/groups.ts`). Añadir esquema `zod`.
-- RLS: `INSERT` en `groups` con `owner_id = auth.uid()`. `SELECT` con `is_group_member`.
-- Páginas: `/dashboard`, `components/CreateGroupForm.tsx`, `lib/groups.ts`.
-- Pendiente: SQL versionado conforme al esquema objetivo (`owner_id` apunta a `profiles`, rol como enum `member_role`).
+- Pages and components: `app/auth/sign-up/page.tsx`, `components/sign-up-form.tsx`, `app/auth/confirm/route.ts`.
+- Client: `lib/supabase/client.ts` (`auth.signUp`).
+- The `handle_new_user` trigger creates the `profiles` row (see US-03).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de `groups`, `group_members` y trigger.
-- [ ] RLS probado con 2 usuarios.
-- [ ] Validación `zod` en `createGroupAction`.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [x] Sign-up with password confirmation working.
+- [x] `/auth/confirm` route operational.
+- [x] Lint and build pass.
+- [ ] Manual test of the external `next` case documented.
 
-**Rama objetivo.** `feat/phase-2-groups-and-services`.
+**Target Branch.** `develop` (already merged into `dev`).
 
-**Estado.** Parcial (acción y UI existen, falta SQL versionado conforme al objetivo, validación y pruebas).
+**Status.** Done.
 
-### HUS-05: Enlace de invitación y unión a un grupo
+### US-02: Login with Google OAuth
 
-**Título y rol.** Invitación y unión. Rol: líder (comparte) y miembro (se une).
+**Title & Role.** Google sign-in. Role: visitor.
 
-**Descripción.** Como líder, quiero compartir un enlace de invitación, para que otras personas se unan a mi grupo. Como invitado, quiero ver a qué grupo me invitan antes de unirme.
+**Description.** As a visitor, I want to sign in with my Google account, so that I can enter without creating another password.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que soy líder, **cuando** abro el grupo, **entonces** veo el enlace `/join/[inviteCode]` y puedo copiarlo con `CopyInviteLink`.
-2. **Dado** que abro un enlace válido sin sesión, **cuando** carga `/join/[inviteCode]`, **entonces** veo nombre del grupo, nombre del líder y número de miembros, y un botón para iniciar sesión que conserva el enlace.
-3. **Dado** que tengo sesión, **cuando** confirmo la unión, **entonces** quedo como `MEMBER` y llego al grupo.
-4. **Dado** que ya soy miembro, **cuando** abro el enlace de nuevo, **entonces** no se duplica mi fila ni cambia mi rol.
-5. **Dado** un código inexistente, **cuando** abro el enlace, **entonces** veo un mensaje de "invitación no válida".
-6. **Caso de seguridad.** **Dado** un usuario autenticado, **cuando** intenta insertar directamente en `group_members` con `role = 'LEADER'` o sin conocer el código, **entonces** RLS lo rechaza. La unión solo ocurre por la RPC o Server Action.
+1. **Given** I am on `/auth/login`, **When** I click "Continue with Google" and accept, **Then** I return to `/auth/callback`, my session is created and I enter the app.
+2. **Given** I tried to open `/join/[inviteCode]` without a session, **When** I sign in with Google, **Then** I return to the invite link.
+3. **Given** I cancel on the Google screen, **When** I return to the app, **Then** I see `/auth/error` and no session is created.
+4. **Security case.** **Given** a `next` parameter that points to another domain or starts with `//`, **When** `/auth/callback` processes it, **Then** the value is discarded and I am redirected to the app root `/`.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- RPC `get_group_by_invite(p_invite_code)` devuelve `id`, `name`, `owner_name`, `member_count`. `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` para `anon` y `authenticated`.
-- Server Action: `joinGroupAction` (upsert en `group_id,user_id` con `ignoreDuplicates`). Objetivo: moverla a una RPC `join_group(p_invite_code)` `SECURITY DEFINER` que inserte siempre con `role = 'MEMBER'`, y eliminar la política de `INSERT` directo.
-- `proxy.ts`: `/join/[inviteCode]` es pública.
-- Pantallas: `app/join/[inviteCode]/page.tsx`, `components/CopyInviteLink.tsx`.
-- Riesgo: el `invite_code` es un secreto de acceso. Definir longitud mínima y regeneración.
+- `app/auth/callback/route.ts` (exchanges the code for a session and validates `next`), `components/login-form.tsx`, `components/sign-up-form.tsx`.
+- The `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` variable and the Google provider are configured in Supabase.
+- The callback URL must be in Supabase's allowed redirect list.
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de la RPC y de la unión sin `INSERT` directo.
-- [ ] RLS probado con 2 usuarios (miembro, no miembro y anónimo).
-- [ ] Redirección posterior al login conserva `/join/[inviteCode]`.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [x] Google login working on login and sign-up.
+- [x] `/auth/callback` protected against open redirect.
+- [x] Lint and build pass.
+- [ ] Production redirect URLs verified in Supabase.
 
-**Rama objetivo.** `feat/phase-2-groups-and-services`.
+**Target Branch.** `develop` (already merged into `dev`).
 
-**Estado.** Parcial.
+**Status.** Done.
 
-### HUS-06: El líder crea un servicio con precio, cupos, día de cobro y QR
+### US-03: Profile with name and WhatsApp, and RLS foundation
 
-**Título y rol.** Creación de servicio. Rol: líder.
+**Title & Role.** User profile. Role: authenticated user.
 
-**Descripción.** Como líder, quiero crear un servicio con su precio por cupo en USD, número de cupos, día de cobro, mi QR bancario y las credenciales de la cuenta, para que los miembros puedan suscribirse y pagarme.
+**Description.** As an authenticated user, I want a profile with my name and WhatsApp number, so that my Leader can contact me, and I want the database to protect my data from day one.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que soy líder del grupo, **cuando** completo nombre, precio mayor a 0, cupos mayores a 0, día de cobro entre 1 y 28 y un QR válido, **entonces** se crea el servicio, se sube el QR y se guardan las credenciales.
-2. **Dado** que subo un archivo que no es png, jpeg o webp, o que pesa más de 5 MB, **cuando** envío el formulario, **entonces** veo un error y no se crea el servicio.
-3. **Dado** que falla el guardado después de subir el QR, **cuando** la acción termina con error, **entonces** se elimina el QR subido y no queda un servicio a medias.
-4. **Dado** que ingreso día de cobro 31, **cuando** guardo, **entonces** se rechaza (el máximo es 28).
-5. **Caso de seguridad.** **Dado** un miembro que no es líder, **cuando** intenta crear o modificar un servicio del grupo (por la UI o directo contra la API), **entonces** RLS lo rechaza.
-6. **Caso de seguridad.** **Dado** un usuario ajeno al grupo, **cuando** pide una URL firmada del QR, **entonces** Storage la rechaza.
+1. **Given** I sign up by any method, **When** my user is created in `auth.users`, **Then** the `handle_new_user` trigger creates my `profiles` row with `full_name` taken from the metadata or from the email.
+2. **Given** I am on my profile, **When** I save a number in E.164 format (for example `+59171234567`), **Then** it is stored in `whatsapp_phone`.
+3. **Given** I enter an invalid number (for example `71234567` without a prefix), **When** I save, **Then** I see a validation error and nothing is modified.
+4. **Given** users A and B have no group in common, **When** A queries `profiles`, **Then** A receives only their own row.
+5. **Given** A and B share a group, **When** A queries `profiles`, **Then** A receives their own row and B's.
+6. **Security case.** **Given** user A, **When** A tries to `UPDATE` B's profile, **Then** RLS rejects the operation (0 rows affected).
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Tablas: `group_services` (`price_per_seat_usd numeric(10,2) CHECK > 0`, `max_seats int CHECK > 0`, `billing_day smallint CHECK 1..28`, `qr_image_path`, `is_active`) y `service_credentials` (1:1).
-- Server Action: `createServiceAction` (ya sube el QR a `service-qrs` en `{user_id}/{groupId}-{uuid}.{ext}`, URLs firmadas de 1 h). Añadir `zod`.
-- Bucket `service-qrs` privado. Escritura solo del líder **de ese grupo** (la migración actual permite a cualquier líder). Lectura solo de miembros del grupo.
-- RLS: `INSERT`, `UPDATE` y `DELETE` en `group_services` con `is_group_leader`. CRUD de `service_credentials` solo para el líder.
+- `profiles` table: `id` (FK to `auth.users.id`, `ON DELETE CASCADE`), `full_name`, `avatar_url`, `whatsapp_phone`, `created_at`, `updated_at`.
+- `handle_new_user` trigger on `auth.users` and a backfill of existing users.
+- `SECURITY DEFINER` functions with `set search_path = ''`: `is_group_member`, `is_group_leader`, `has_approved_payment`.
+- `profiles` RLS: read and update your own row, read the profiles of users who share a group.
+- `updateProfileAction` Server Action with `zod` validation (E.164).
+- `lib/supabase/admin.ts` (`getAdminClient()`, `import 'server-only'`), generated `lib/supabase/database.types.ts` and an updated `.env.example`.
+- Reconcile with the remote: the existing migration has `profiles` with open read access (`using (true)`) and no `whatsapp_phone`.
+
+**Definition of Done.**
+
+- [ ] Versioned migration for `profiles`, the trigger and the helpers.
+- [ ] RLS tested with 2 users (own, shared and unrelated).
+- [ ] `supabase/config.toml` added and `supabase/.temp/` removed from git.
+- [ ] Types regenerated (`chore(types)` in a separate commit).
+- [ ] `.env.example` with `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` and `FX_API_URL`.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
+
+**Target Branch.** `feat/phase-1-schema-migrations`.
+
+**Status.** Pending.
+
+---
+
+## Phase 2: Groups, Invitations and Services with QR
+
+### US-04: The Leader creates a group
+
+**Title & Role.** Group creation. Role: Leader.
+
+**Description.** As an authenticated user, I want to create a group, so that I can manage the services I share with people I know and become its Leader.
+
+**Acceptance Criteria.**
+
+1. **Given** I am on `/dashboard`, **When** I submit a valid name in `CreateGroupForm`, **Then** the group is created with a unique `invite_code` and I land on `/dashboard/groups/[groupId]`.
+2. **Given** the group was created, **When** I check `group_members`, **Then** there is a row with my `user_id` and `role = 'LEADER'`, created by the trigger and not by the application.
+3. **Given** I submit an empty name or one longer than 60 characters, **When** I save, **Then** I see a validation error and nothing is created.
+4. **Given** I have several groups, **When** I open `/dashboard`, **Then** I see only the groups I am a Member of.
+5. **Security case.** **Given** user A, **When** A tries to insert a group with B's `owner_id`, **Then** RLS rejects the operation.
+
+**Technical Notes.**
+
+- Tables: `groups`, `group_members` (trigger that inserts the owner as `LEADER`).
+- Server Action: `createGroupAction` (`app/actions/groups.ts`). Add a `zod` schema.
+- RLS: `INSERT` on `groups` with `owner_id = auth.uid()`. `SELECT` with `is_group_member`.
+- Pages: `/dashboard`, `components/CreateGroupForm.tsx`, `lib/groups.ts`.
+- Pending: versioned SQL that matches the target schema (`owner_id` points to `profiles`, role as the `member_role` enum).
+
+**Definition of Done.**
+
+- [ ] Versioned migration for `groups`, `group_members` and the trigger.
+- [ ] RLS tested with 2 users.
+- [ ] `zod` validation in `createGroupAction`.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
+
+**Target Branch.** `feat/phase-2-groups-and-services`.
+
+**Status.** Partial (the action and UI exist; versioned SQL matching the target schema, validation and tests are missing).
+
+### US-05: Invite link and joining a group
+
+**Title & Role.** Invitation and joining. Role: Leader (shares) and Member (joins).
+
+**Description.** As a Leader, I want to share an invite link, so that other people join my group. As an invitee, I want to see which group I am being invited to before joining.
+
+**Acceptance Criteria.**
+
+1. **Given** I am a Leader, **When** I open the group, **Then** I see the `/join/[inviteCode]` link and can copy it with `CopyInviteLink`.
+2. **Given** I open a valid link without a session, **When** `/join/[inviteCode]` loads, **Then** I see the group name, the Leader's name and the number of Members, and a sign-in button that preserves the link.
+3. **Given** I have a session, **When** I confirm joining, **Then** I become a `MEMBER` and reach the group.
+4. **Given** I am already a Member, **When** I open the link again, **Then** my row is not duplicated and my role does not change.
+5. **Given** a nonexistent code, **When** I open the link, **Then** I see an "invalid invitation" message.
+6. **Security case.** **Given** an authenticated user, **When** they try to insert directly into `group_members` with `role = 'LEADER'` or without knowing the code, **Then** RLS rejects it. Joining only happens through the RPC or Server Action.
+
+**Technical Notes.**
+
+- The `get_group_by_invite(p_invite_code)` RPC returns `id`, `name`, `owner_name`, `member_count`. `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` for `anon` and `authenticated`.
+- Server Action: `joinGroupAction` (upsert on `group_id,user_id` with `ignoreDuplicates`). Goal: move it to a `SECURITY DEFINER` `join_group(p_invite_code)` RPC that always inserts with `role = 'MEMBER'`, and remove the direct `INSERT` policy.
+- `proxy.ts`: `/join/[inviteCode]` is public.
+- Screens: `app/join/[inviteCode]/page.tsx`, `components/CopyInviteLink.tsx`.
+- Risk: the `invite_code` is an access secret. Define a minimum length and regeneration.
+
+**Definition of Done.**
+
+- [ ] Versioned migration for the RPC and for joining without a direct `INSERT`.
+- [ ] RLS tested with 2 users (Member, non-Member and anonymous).
+- [ ] The redirect after login preserves `/join/[inviteCode]`.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
+
+**Target Branch.** `feat/phase-2-groups-and-services`.
+
+**Status.** Partial.
+
+### US-06: The Leader creates a service with price, seats, billing day and QR
+
+**Title & Role.** Service creation. Role: Leader.
+
+**Description.** As a Leader, I want to create a service with its price per seat in USD, number of seats, billing day, my bank QR and the account credentials, so that Members can subscribe and pay me.
+
+**Acceptance Criteria.**
+
+1. **Given** I am the Leader of the group, **When** I fill in a name, a price greater than 0, seats greater than 0, a billing day between 1 and 28 and a valid QR, **Then** the service is created, the QR is uploaded and the credentials are stored.
+2. **Given** I upload a file that is not png, jpeg or webp, or that is larger than 5 MB, **When** I submit the form, **Then** I see an error and the service is not created.
+3. **Given** saving fails after the QR was uploaded, **When** the action ends with an error, **Then** the uploaded QR is deleted and no half-created service is left behind.
+4. **Given** I enter billing day 31, **When** I save, **Then** it is rejected (the maximum is 28).
+5. **Security case.** **Given** a Member who is not the Leader, **When** they try to create or modify a service of the group (through the UI or directly against the API), **Then** RLS rejects it.
+6. **Security case.** **Given** a user outside the group, **When** they request a signed URL for the QR, **Then** Storage rejects it.
+
+**Technical Notes.**
+
+- Tables: `group_services` (`price_per_seat_usd numeric(10,2) CHECK > 0`, `max_seats int CHECK > 0`, `billing_day smallint CHECK 1..28`, `qr_image_path`, `is_active`) and `service_credentials` (1:1).
+- Server Action: `createServiceAction` (already uploads the QR to `service-qrs` at `{user_id}/{groupId}-{uuid}.{ext}`, 1 h signed URLs). Add `zod`.
+- Private `service-qrs` bucket. Write access only for the Leader **of that group** (the current migration lets any Leader write). Read access only for group Members.
+- RLS: `INSERT`, `UPDATE` and `DELETE` on `group_services` with `is_group_leader`. CRUD on `service_credentials` only for the Leader.
 - UI: `components/CreateServiceForm.tsx`.
-- Pendiente: cambiar `billing_day` de 1..31 a 1..28 y agregar `is_active`.
+- Pending: change `billing_day` from 1..31 to 1..28 and add `is_active`.
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de tablas, bucket y políticas de Storage.
-- [ ] RLS y Storage probados con 2 usuarios (líder y miembro).
-- [ ] Validación `zod` en `createServiceAction`.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Versioned migration for tables, bucket and Storage policies.
+- [ ] RLS and Storage tested with 2 users (Leader and Member).
+- [ ] `zod` validation in `createServiceAction`.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-2-groups-and-services`.
+**Target Branch.** `feat/phase-2-groups-and-services`.
 
-**Estado.** Parcial.
+**Status.** Partial.
 
 ---
 
-## Fase 3: Suscripciones flexibles, Comprobantes, Validación del Líder y Bóveda
+## Phase 3: Flexible Subscriptions, Receipts, Leader Review and Credentials Vault
 
-### HUS-07: El miembro se suscribe a servicios específicos
+### US-07: The Member subscribes to specific services
 
-**Título y rol.** Suscripción a servicios. Rol: miembro.
+**Title & Role.** Service subscription. Role: Member.
 
-**Descripción.** Como miembro de un grupo, quiero suscribirme solo a los servicios que me interesan, respetando el número de cupos, para pagar únicamente lo que uso.
+**Description.** As a Member of a group, I want to subscribe only to the services I am interested in, within the number of seats available, so that I pay only for what I use.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que soy miembro y el servicio tiene cupos libres, **cuando** pulso "Suscribirme", **entonces** se crea una `service_subscriptions` en `ACTIVE` y el servicio muestra un cupo menos.
-2. **Dado** que el servicio ya tiene `max_seats` suscripciones `ACTIVE`, **cuando** intento suscribirme, **entonces** veo "Sin cupos disponibles" y no se crea la suscripción.
-3. **Dado** que dos miembros se suscriben al mismo tiempo al último cupo, **cuando** ambas peticiones llegan a la base, **entonces** solo una se acepta.
-4. **Dado** que ya tengo una suscripción `ACTIVE` al servicio, **cuando** intento suscribirme otra vez, **entonces** se rechaza por el índice único parcial.
-5. **Dado** que cancelo mi suscripción, **cuando** confirmo, **entonces** pasa a `CANCELLED` con `cancelled_at`, libera el cupo y puedo suscribirme de nuevo más adelante.
-6. **Caso de seguridad.** **Dado** un usuario que no pertenece al grupo del servicio, **cuando** intenta suscribirse, **entonces** la base lo rechaza.
-7. **Caso de seguridad.** **Dado** el miembro A, **cuando** intenta cancelar la suscripción de B, **entonces** RLS lo rechaza.
+1. **Given** I am a Member and the service has free seats, **When** I click "Subscribe", **Then** a `service_subscriptions` row is created as `ACTIVE` and the service shows one seat fewer.
+2. **Given** the service already has `max_seats` `ACTIVE` subscriptions, **When** I try to subscribe, **Then** I see "No seats available" and the subscription is not created.
+3. **Given** two Members subscribe at the same time to the last seat, **When** both requests reach the database, **Then** only one is accepted.
+4. **Given** I already have an `ACTIVE` subscription to the service, **When** I try to subscribe again, **Then** it is rejected by the partial unique index.
+5. **Given** I cancel my subscription, **When** I confirm, **Then** it moves to `CANCELLED` with `cancelled_at`, frees the seat, and I can subscribe again later.
+6. **Security case.** **Given** a user who does not belong to the service's group, **When** they try to subscribe, **Then** the database rejects it.
+7. **Security case.** **Given** Member A, **When** A tries to cancel B's subscription, **Then** RLS rejects it.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Tabla `service_subscriptions`: `status subscription_status`, índice único parcial `(service_id, user_id) WHERE status = 'ACTIVE'`.
-- Límite de cupos: función o trigger `SECURITY DEFINER` que bloquea la fila de `group_services` (`FOR UPDATE`) y cuenta las `ACTIVE` antes de insertar. Verifica además que el usuario sea miembro del grupo.
-- RLS: el miembro inserta y cancela las suyas. El líder lee todas las del grupo.
+- `service_subscriptions` table: `status subscription_status`, partial unique index `(service_id, user_id) WHERE status = 'ACTIVE'`.
+- Seat limit: a `SECURITY DEFINER` function or trigger that locks the `group_services` row (`FOR UPDATE`) and counts the `ACTIVE` subscriptions before inserting. It also checks that the user is a Member of the group.
+- RLS: the Member inserts and cancels their own. The Leader reads all of the group's subscriptions.
 - Server Actions: `subscribeToServiceAction`, `cancelSubscriptionAction`.
-- UI: lista de servicios del grupo con cupos disponibles.
+- UI: list of the group's services with available seats.
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de tabla, índice, enum y control de cupos.
-- [ ] RLS probado con 2 usuarios, incluida la carrera por el último cupo.
-- [ ] Validación `zod` de las acciones.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Versioned migration for the table, index, enum and seat control.
+- [ ] RLS tested with 2 users, including the race for the last seat.
+- [ ] `zod` validation of the actions.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-3-subscriptions`.
+**Target Branch.** `feat/phase-3-subscriptions`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
-### HUS-08: El miembro ve el QR y el monto en BOB, y sube el comprobante
+### US-08: The Member sees the QR and the amount in BOB, and uploads the receipt
 
-**Título y rol.** Pago y comprobante. Rol: miembro.
+**Title & Role.** Payment and receipt. Role: Member.
 
-**Descripción.** Como miembro suscrito, quiero ver el QR del líder y el monto a pagar en bolivianos, y subir mi comprobante, para que el líder confirme mi pago.
+**Description.** As a subscribed Member, I want to see the Leader's QR and the amount to pay in bolivianos, and upload my receipt, so that the Leader confirms my payment.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que tengo un cobro `PENDING`, **cuando** abro el servicio, **entonces** veo el QR del líder (URL firmada), el monto en USD, el monto en BOB y la fecha de vencimiento.
-2. **Dado** que pagué desde mi banco, **cuando** subo un comprobante png, jpeg o webp de hasta 5 MB, **entonces** el cobro pasa a `UNDER_REVIEW` y veo "En revisión".
-3. **Dado** que subo un archivo de otro tipo o mayor a 5 MB, **cuando** envío, **entonces** veo un error y el estado no cambia.
-4. **Dado** que mi pago fue `REJECTED`, **cuando** abro el servicio, **entonces** veo el motivo y puedo subir un nuevo comprobante, que lo devuelve a `UNDER_REVIEW`.
-5. **Caso de seguridad.** **Dado** un miembro, **cuando** intenta pasar su pago directamente a `APPROVED` (por la API), **entonces** el trigger `enforce_payment_transition` lo rechaza.
-6. **Caso de seguridad.** **Dado** un miembro, **cuando** intenta cambiar `amount_bob` o subir un comprobante a la carpeta de otro usuario, **entonces** la base y Storage lo rechazan.
+1. **Given** I have a `PENDING` charge, **When** I open the service, **Then** I see the Leader's QR (signed URL), the amount in USD, the amount in BOB and the due date.
+2. **Given** I paid from my bank, **When** I upload a png, jpeg or webp receipt of up to 5 MB, **Then** the charge moves to `UNDER_REVIEW` and I see "Under review".
+3. **Given** I upload a file of another type or larger than 5 MB, **When** I submit, **Then** I see an error and the status does not change.
+4. **Given** my payment was `REJECTED`, **When** I open the service, **Then** I see the reason and can upload a new receipt, which moves it back to `UNDER_REVIEW`.
+5. **Security case.** **Given** a Member, **When** they try to move their payment directly to `APPROVED` (through the API), **Then** the `enforce_payment_transition` trigger rejects it.
+6. **Security case.** **Given** a Member, **When** they try to change `amount_bob` or upload a receipt to another user's folder, **Then** the database and Storage reject it.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Tablas: `payment_records` (`status`, `receipt_path`, `submitted_at`), `exchange_rates`.
-- Bucket `payment-receipts` privado, ruta `{group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}`. Escribe el dueño. Leen el dueño y el líder, con URL firmada.
-- Server Action: `uploadReceiptAction` (valida tipo y tamaño, sube a Storage, luego `UPDATE` a `UNDER_REVIEW`). Si el `UPDATE` falla, borra el objeto subido.
-- Trigger `BEFORE UPDATE` `enforce_payment_transition` (transiciones permitidas, rol y columnas inmutables).
-- RLS: el miembro lee sus `payment_records` y solo mueve `PENDING|REJECTED` a `UNDER_REVIEW`.
-- Lectura de tasa: `lib/exchange-rate.ts` (`getLatestUsdBobRate`). El monto en BOB de un cobro lo fija el cron al crearlo.
-- Diagrama: [`payment-vault-sequence.mmd`](./docs/diagrams/payment-vault-sequence.mmd).
+- Tables: `payment_records` (`status`, `receipt_path`, `submitted_at`), `exchange_rates`.
+- Private `payment-receipts` bucket, path `{group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}`. The owner writes. The owner and the Leader read, with a signed URL.
+- Server Action: `uploadReceiptAction` (validates type and size, uploads to Storage, then `UPDATE`s to `UNDER_REVIEW`). If the `UPDATE` fails, it deletes the uploaded object.
+- `BEFORE UPDATE` trigger `enforce_payment_transition` (allowed transitions, role and immutable columns).
+- RLS: the Member reads their own `payment_records` and can only move `PENDING|REJECTED` to `UNDER_REVIEW`.
+- Exchange rate lookup: `lib/exchange-rate.ts` (`getLatestUsdBobRate`). The cron sets the BOB amount of a charge when it creates it.
+- Diagram: [`payment-vault-sequence.mmd`](./docs/diagrams/payment-vault-sequence.mmd).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de `payment_records`, trigger, bucket y políticas.
-- [ ] RLS y Storage probados con 2 usuarios (dueño y ajeno).
-- [ ] Transiciones inválidas probadas contra el trigger.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Versioned migration for `payment_records`, the trigger, the bucket and the policies.
+- [ ] RLS and Storage tested with 2 users (owner and unrelated user).
+- [ ] Invalid transitions tested against the trigger.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-3-receipt-upload`.
+**Target Branch.** `feat/phase-3-receipt-upload`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
-### HUS-09: El líder aprueba o rechaza pagos con motivo
+### US-09: The Leader approves or rejects payments with a reason
 
-**Título y rol.** Revisión de pagos. Rol: líder.
+**Title & Role.** Payment review. Role: Leader.
 
-**Descripción.** Como líder, quiero ver los comprobantes pendientes y aprobarlos o rechazarlos con un motivo, para confirmar quién pagó antes de entregar las credenciales.
+**Description.** As a Leader, I want to see the pending receipts and approve or reject them with a reason, so that I confirm who has paid before handing over the credentials.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que hay pagos `UNDER_REVIEW` en mi grupo, **cuando** abro la lista de pendientes, **entonces** veo miembro, servicio, monto en BOB y el comprobante con URL firmada.
-2. **Dado** que el comprobante es correcto, **cuando** pulso "Aprobar", **entonces** el pago pasa a `APPROVED` y se guardan `reviewed_by` y `reviewed_at`.
-3. **Dado** que el comprobante no corresponde, **cuando** pulso "Rechazar" e ingreso un motivo, **entonces** el pago pasa a `REJECTED` con `rejection_reason`.
-4. **Dado** que intento rechazar sin motivo, **cuando** envío, **entonces** veo un error y el estado no cambia.
-5. **Dado** un pago que ya está `APPROVED`, **cuando** intento rechazarlo, **entonces** se rechaza la transición.
-6. **Caso de seguridad.** **Dado** el líder de otro grupo o un miembro común, **cuando** intenta aprobar o ver el comprobante, **entonces** RLS y Storage lo rechazan.
-7. **Caso de seguridad.** **Dado** el líder, **cuando** intenta aprobar un pago que no está `UNDER_REVIEW` (por ejemplo `PENDING`), **entonces** el trigger lo rechaza.
+1. **Given** there are `UNDER_REVIEW` payments in my group, **When** I open the pending list, **Then** I see the Member, the service, the amount in BOB and the receipt with a signed URL.
+2. **Given** the receipt is correct, **When** I click "Approve", **Then** the payment moves to `APPROVED` and `reviewed_by` and `reviewed_at` are stored.
+3. **Given** the receipt does not match, **When** I click "Reject" and enter a reason, **Then** the payment moves to `REJECTED` with `rejection_reason`.
+4. **Given** I try to reject without a reason, **When** I submit, **Then** I see an error and the status does not change.
+5. **Given** a payment that is already `APPROVED`, **When** I try to reject it, **Then** the transition is rejected.
+6. **Security case.** **Given** the Leader of another group or a regular Member, **When** they try to approve or view the receipt, **Then** RLS and Storage reject it.
+7. **Security case.** **Given** the Leader, **When** they try to approve a payment that is not `UNDER_REVIEW` (for example `PENDING`), **Then** the trigger rejects it.
 
-**Notas técnicas.**
+**Technical Notes.**
 
 - Server Action: `reviewPaymentAction(paymentRecordId, decision, reason?)`.
-- Trigger `enforce_payment_transition`: `UNDER_REVIEW` a `APPROVED|REJECTED` solo si `is_group_leader` del grupo del servicio. Exige `rejection_reason` al rechazar. Rellena `reviewed_by` y `reviewed_at` en el servidor.
-- RLS: el líder lee los `payment_records` de las suscripciones de sus servicios.
-- Storage: el líder lee `payment-receipts` por el primer segmento de la ruta (`group_id`).
-- UI: lista de pendientes con comprobante y botones de decisión.
-- Un líder que también es suscriptor de su propio servicio: decidir si puede aprobarse a sí mismo (propuesta: sí, el líder es dueño del servicio).
+- `enforce_payment_transition` trigger: `UNDER_REVIEW` to `APPROVED|REJECTED` only if `is_group_leader` of the service's group. Requires `rejection_reason` when rejecting. Fills in `reviewed_by` and `reviewed_at` on the server.
+- RLS: the Leader reads the `payment_records` of the subscriptions to their services.
+- Storage: the Leader reads `payment-receipts` through the first path segment (`group_id`).
+- UI: pending list with the receipt and decision buttons.
+- A Leader who is also a subscriber of their own service: decide whether they can approve themselves (proposal: yes, the Leader owns the service).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Políticas y trigger versionados.
-- [ ] RLS y Storage probados con 2 usuarios (líder y miembro) y con un líder de otro grupo.
-- [ ] Transiciones inválidas probadas.
-- [ ] Tipos regenerados si cambia el esquema.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Policies and trigger versioned.
+- [ ] RLS and Storage tested with 2 users (Leader and Member) and with a Leader of another group.
+- [ ] Invalid transitions tested.
+- [ ] Types regenerated if the schema changes.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-3-leader-review`.
+**Target Branch.** `feat/phase-3-leader-review`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
-### HUS-10: Bóveda de credenciales desbloqueada por RLS
+### US-10: Credentials vault unlocked by RLS
 
-**Título y rol.** Bóveda de credenciales. Rol: líder (administra) y miembro (consulta).
+**Title & Role.** Credentials vault. Role: Leader (manages) and Member (views).
 
-**Descripción.** Como líder, quiero guardar las credenciales del servicio y que solo las vean los miembros con pago aprobado, para no compartir contraseñas por chat. Como miembro, quiero ver las credenciales cuando mi pago esté aprobado.
+**Description.** As a Leader, I want to store the service credentials where only Members with an approved payment can see them, so that I do not share passwords over chat. As a Member, I want to see the credentials once my payment is approved.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que soy líder, **cuando** guardo o edito las credenciales, **entonces** se actualiza `service_credentials` y `updated_at`.
-2. **Dado** que mi pago del periodo vigente está `APPROVED` y mi suscripción `ACTIVE`, **cuando** abro el servicio, **entonces** veo cuenta, contraseña, enlace e instrucciones.
-3. **Dado** que mi pago está `PENDING`, `UNDER_REVIEW` o `REJECTED`, **cuando** pido las credenciales, **entonces** la consulta devuelve 0 filas y veo "Credenciales bloqueadas".
-4. **Dado** que comienza un nuevo periodo y mi cobro nuevo está `PENDING`, **cuando** abro el servicio, **entonces** vuelvo a ver las credenciales bloqueadas hasta que se apruebe el pago.
-5. **Dado** que cancelo mi suscripción, **cuando** pido las credenciales, **entonces** la consulta devuelve 0 filas.
-6. **Caso de seguridad.** **Dado** un miembro con pago aprobado en el servicio X, **cuando** consulta las credenciales del servicio Y, **entonces** recibe 0 filas.
-7. **Caso de seguridad.** **Dado** un miembro, **cuando** intenta `UPDATE` o `INSERT` en `service_credentials`, **entonces** RLS lo rechaza.
+1. **Given** I am a Leader, **When** I save or edit the credentials, **Then** `service_credentials` and `updated_at` are updated.
+2. **Given** my payment for the current billing period is `APPROVED` and my subscription is `ACTIVE`, **When** I open the service, **Then** I see the account, password, link and instructions.
+3. **Given** my payment is `PENDING`, `UNDER_REVIEW` or `REJECTED`, **When** I request the credentials, **Then** the query returns 0 rows and I see "Credentials locked".
+4. **Given** a new billing period starts and my new charge is `PENDING`, **When** I open the service, **Then** I see the credentials locked again until the payment is approved.
+5. **Given** I cancel my subscription, **When** I request the credentials, **Then** the query returns 0 rows.
+6. **Security case.** **Given** a Member with an approved payment on service X, **When** they query the credentials of service Y, **Then** they receive 0 rows.
+7. **Security case.** **Given** a Member, **When** they try to `UPDATE` or `INSERT` on `service_credentials`, **Then** RLS rejects it.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Tabla `service_credentials` (1:1 con `group_services`).
-- Función `has_approved_payment(service_id)` `SECURITY DEFINER`, `search_path = ''`: suscripción `ACTIVE` del usuario y `payment_records` en `APPROVED` para el `period_start` vigente (zona `America/La_Paz`).
-- RLS: CRUD completo para el líder. `SELECT` para el miembro solo si `has_approved_payment`.
-- Server Actions: `upsertCredentialsAction` (líder). Lectura desde Server Component con `lib/supabase/server.ts`.
-- La lectura nunca usa el cliente admin: la protección depende de RLS.
-- Riesgo abierto: contraseñas en texto plano. Evaluar Supabase Vault o `pgsodium` en esta fase.
-- Diagrama: [`payment-vault-sequence.mmd`](./docs/diagrams/payment-vault-sequence.mmd).
+- `service_credentials` table (1:1 with `group_services`).
+- `has_approved_payment(service_id)` function, `SECURITY DEFINER`, `search_path = ''`: the user's `ACTIVE` subscription and `payment_records` in `APPROVED` for the current `period_start` (time zone `America/La_Paz`).
+- RLS: full CRUD for the Leader. `SELECT` for the Member only if `has_approved_payment`.
+- Server Actions: `upsertCredentialsAction` (Leader). Reads happen from a Server Component with `lib/supabase/server.ts`.
+- Reads never use the admin client: protection depends on RLS.
+- Open risk: plain-text passwords. Evaluate Supabase Vault or `pgsodium` in this phase.
+- Diagram: [`payment-vault-sequence.mmd`](./docs/diagrams/payment-vault-sequence.mmd).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Migración versionada de `has_approved_payment` y políticas de credenciales.
-- [ ] RLS probado con 2 usuarios (líder, miembro aprobado, miembro no aprobado) en todos los estados de pago.
-- [ ] Decisión sobre cifrado documentada en `docs/architecture.md`.
-- [ ] Tipos regenerados.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Versioned migration for `has_approved_payment` and the credentials policies.
+- [ ] RLS tested with 2 users (Leader, approved Member, non-approved Member) in every payment status.
+- [ ] Encryption decision documented in `docs/architecture.md`.
+- [ ] Types regenerated.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-3-credentials-vault`.
+**Target Branch.** `feat/phase-3-credentials-vault`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
 ---
 
-## Fase 4: Cron de tipo de cambio, ciclo de facturación mensual y recordatorios
+## Phase 4: Exchange Rate Cron, Monthly Billing Cycle and Reminders
 
-### HUS-11: El sistema obtiene el tipo de cambio diario
+### US-11: The system fetches the daily exchange rate
 
-**Título y rol.** Tipo de cambio diario. Rol: sistema (cron).
+**Title & Role.** Daily exchange rate. Role: System (cron).
 
-**Descripción.** Como sistema, quiero obtener cada día el tipo de cambio USD a BOB y guardarlo, para calcular los montos en bolivianos de los cobros.
+**Description.** As the System, I want to fetch the USD to BOB exchange rate every day and store it, so that I can calculate the charge amounts in bolivianos.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que Vercel Cron llama a `/api/cron/exchange-rate` con `Authorization: Bearer ${CRON_SECRET}`, **cuando** el proveedor responde una tasa válida, **entonces** se hace `upsert` en `exchange_rates` por `(base, target, rate_date)` y la ruta responde `200`.
-2. **Dado** que el cron corre dos veces el mismo día, **cuando** la segunda ejecución termina, **entonces** hay una sola fila para esa fecha.
-3. **Dado** que el proveedor falla o devuelve un valor no numérico o menor o igual a 0, **cuando** el handler lo detecta, **entonces** conserva la última tasa, registra el error y responde `502`.
-4. **Caso de seguridad.** **Dado** una llamada sin `Authorization` o con un secreto incorrecto, **cuando** llega a la ruta, **entonces** responde `401` y no consulta al proveedor ni escribe en la base.
-5. **Caso de seguridad.** **Dado** un usuario autenticado sin service role, **cuando** intenta `INSERT` o `UPDATE` en `exchange_rates`, **entonces** RLS lo rechaza.
+1. **Given** Vercel Cron calls `/api/cron/exchange-rate` with `Authorization: Bearer ${CRON_SECRET}`, **When** the provider returns a valid exchange rate, **Then** an `upsert` is made into `exchange_rates` by `(base, target, rate_date)` and the route responds `200`.
+2. **Given** the cron runs twice on the same day, **When** the second run finishes, **Then** there is a single row for that date.
+3. **Given** the provider fails or returns a non-numeric value or a value less than or equal to 0, **When** the handler detects it, **Then** it keeps the latest exchange rate, logs the error and responds `502`.
+4. **Security case.** **Given** a call without `Authorization` or with a wrong secret, **When** it reaches the route, **Then** it responds `401` and neither queries the provider nor writes to the database.
+5. **Security case.** **Given** an authenticated user without the service role, **When** they try to `INSERT` or `UPDATE` on `exchange_rates`, **Then** RLS rejects it.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Ruta: `app/api/cron/exchange-rate/route.ts` (`GET`). Horario `0 12 * * *` UTC (08:00 en Bolivia).
-- Usa `getAdminClient()` (`lib/supabase/admin.ts`) y variables `CRON_SECRET` y `FX_API_URL`.
-- Proveedor tipo Cucu. El endpoint exacto y su formato de respuesta están pendientes de verificar. Se aísla en una función `fetchUsdBobRate()` para poder cambiarlo.
-- `exchange_rates` tiene `UNIQUE(base, target, rate_date)` y `source`.
-- `vercel.json` con las entradas de `crons`.
-- `proxy.ts` debe excluir `/api/cron` para que Vercel Cron no sea redirigido a `/auth/login`.
-- Diagrama: [`exchange-rate-cron-sequence.mmd`](./docs/diagrams/exchange-rate-cron-sequence.mmd).
+- Route: `app/api/cron/exchange-rate/route.ts` (`GET`). Schedule `0 12 * * *` UTC (08:00 in Bolivia).
+- Uses `getAdminClient()` (`lib/supabase/admin.ts`) and the `CRON_SECRET` and `FX_API_URL` variables.
+- Cucu-style provider. The exact endpoint and its response format are still to be verified. It is isolated in a `fetchUsdBobRate()` function so it can be swapped.
+- `exchange_rates` has `UNIQUE(base, target, rate_date)` and `source`.
+- `vercel.json` with the `crons` entries.
+- `proxy.ts` must exclude `/api/cron` so that Vercel Cron is not redirected to `/auth/login`.
+- Diagram: [`exchange-rate-cron-sequence.mmd`](./docs/diagrams/exchange-rate-cron-sequence.mmd).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Ruta, `vercel.json` y exclusión en `proxy.ts` implementados.
-- [ ] Prueba manual con `curl` con y sin `CRON_SECRET`.
-- [ ] Endpoint del proveedor verificado y documentado.
-- [ ] Migración de `exchange_rates` versionada (si cambia).
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Route, `vercel.json` and exclusion in `proxy.ts` implemented.
+- [ ] Manual `curl` test with and without `CRON_SECRET`.
+- [ ] Provider endpoint verified and documented.
+- [ ] `exchange_rates` migration versioned (if it changes).
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-4-exchange-rate-cron`.
+**Target Branch.** `feat/phase-4-exchange-rate-cron`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
-### HUS-12: El sistema genera los cobros mensuales y el líder envía recordatorios por WhatsApp
+### US-12: The system generates the monthly charges and the Leader sends WhatsApp reminders
 
-**Título y rol.** Ciclo de facturación y recordatorios. Rol: sistema (cron) y líder.
+**Title & Role.** Billing cycle and reminders. Role: System (cron) and Leader.
 
-**Descripción.** Como sistema, quiero crear cada mes los cobros de cada suscripción activa en su día de cobro. Como líder, quiero enviar recordatorios por WhatsApp a quienes no han pagado, para cobrar a tiempo sin escribir cada mensaje a mano.
+**Description.** As the System, I want to create the charges for every active subscription each month on its billing day. As a Leader, I want to send WhatsApp reminders to those who have not paid, so that I collect on time without writing each message by hand.
 
-**Criterios de aceptación.**
+**Acceptance Criteria.**
 
-1. **Dado** que hoy (zona `America/La_Paz`) coincide con el `billing_day` de un servicio, **cuando** corre `/api/cron/billing-cycle`, **entonces** se crea un `payment_records` en `PENDING` por cada suscripción `ACTIVE`, con `period_start`, `due_date`, `amount_usd` y `amount_bob = amount_usd × tasa del día`.
-2. **Dado** que el cron corre dos veces el mismo día, **cuando** termina la segunda ejecución, **entonces** no hay cobros duplicados (`ON CONFLICT (subscription_id, period_start) DO NOTHING`).
-3. **Dado** que no hay tasa para hoy, **cuando** corre el cron, **entonces** usa la última tasa disponible y deja registrado su `exchange_rate_id`.
-4. **Dado** que una suscripción está `CANCELLED`, **cuando** corre el cron, **entonces** no se le genera cobro.
-5. **Dado** que soy líder y un miembro tiene un cobro `PENDING` o `REJECTED`, **cuando** pulso "Recordar por WhatsApp", **entonces** se abre `https://wa.me/<whatsapp_phone>?text=<mensaje codificado>` con el servicio, el monto en BOB y la fecha límite.
-6. **Dado** que el miembro no tiene `whatsapp_phone`, **cuando** miro la lista, **entonces** el botón aparece deshabilitado con una indicación.
-7. **Caso de seguridad.** **Dado** una llamada sin el `Bearer ${CRON_SECRET}` correcto, **cuando** llega a `/api/cron/billing-cycle`, **entonces** responde `401` y no crea cobros.
-8. **Caso de seguridad.** **Dado** un miembro que no es líder, **cuando** intenta ver los teléfonos de otros miembros, **entonces** solo accede a los permitidos por la RLS de `profiles` y la UI de recordatorios no se le muestra.
+1. **Given** today (time zone `America/La_Paz`) matches the `billing_day` of a service, **When** `/api/cron/billing-cycle` runs, **Then** a `PENDING` `payment_records` row is created for every `ACTIVE` subscription, with `period_start`, `due_date`, `amount_usd` and `amount_bob = amount_usd × the day's exchange rate`.
+2. **Given** the cron runs twice on the same day, **When** the second run finishes, **Then** there are no duplicate charges (`ON CONFLICT (subscription_id, period_start) DO NOTHING`).
+3. **Given** there is no exchange rate for today, **When** the cron runs, **Then** it uses the latest available exchange rate and records its `exchange_rate_id`.
+4. **Given** a subscription is `CANCELLED`, **When** the cron runs, **Then** no charge is generated for it.
+5. **Given** I am a Leader and a Member has a `PENDING` or `REJECTED` charge, **When** I click "Remind via WhatsApp", **Then** `https://wa.me/<whatsapp_phone>?text=<encoded message>` opens with the service, the amount in BOB and the deadline.
+6. **Given** the Member has no `whatsapp_phone`, **When** I look at the list, **Then** the button appears disabled with a hint.
+7. **Security case.** **Given** a call without the correct `Bearer ${CRON_SECRET}`, **When** it reaches `/api/cron/billing-cycle`, **Then** it responds `401` and creates no charges.
+8. **Security case.** **Given** a Member who is not the Leader, **When** they try to see other Members' phone numbers, **Then** they can only access those allowed by the `profiles` RLS and the reminders UI is not shown to them.
 
-**Notas técnicas.**
+**Technical Notes.**
 
-- Ruta: `app/api/cron/billing-cycle/route.ts` (`GET`). Horario `0 13 * * *` UTC (09:00 en Bolivia). Usa `getAdminClient()`.
-- Cálculo de periodo: `period_start` es el día `billing_day` del mes actual si hoy es mayor o igual, si no del mes anterior. Zona `America/La_Paz`.
-- Los cobros se insertan solo con service role. Los usuarios no pueden insertar `payment_records`.
-- Recordatorios: función `buildWhatsappReminderUrl()` con `encodeURIComponent`. Sin API de mensajería.
-- UI: lista de cobros del líder con botón por miembro.
-- Diagrama de estados: [`payment-status-state.mmd`](./docs/diagrams/payment-status-state.mmd).
+- Route: `app/api/cron/billing-cycle/route.ts` (`GET`). Schedule `0 13 * * *` UTC (09:00 in Bolivia). Uses `getAdminClient()`.
+- Billing period calculation: `period_start` is the `billing_day` of the current month if today is on or after it, otherwise of the previous month. Time zone `America/La_Paz`.
+- Charges are inserted only with the service role. Users cannot insert `payment_records`.
+- Reminders: `buildWhatsappReminderUrl()` function with `encodeURIComponent`. No messaging API.
+- UI: the Leader's list of charges with a button per Member.
+- State diagram: [`payment-status-state.mmd`](./docs/diagrams/payment-status-state.mmd).
 
-**DoD.**
+**Definition of Done.**
 
-- [ ] Ruta y `vercel.json` implementados.
-- [ ] Idempotencia probada (dos ejecuciones el mismo día).
-- [ ] Prueba del cálculo de `period_start` en límites de mes y zona horaria.
-- [ ] RLS probado con 2 usuarios en `payment_records`.
-- [ ] Tipos regenerados si cambia el esquema.
-- [ ] Lint y build pasan.
-- [ ] Documentación actualizada.
+- [ ] Route and `vercel.json` implemented.
+- [ ] Idempotency tested (two runs on the same day).
+- [ ] `period_start` calculation tested at month boundaries and across time zones.
+- [ ] RLS tested with 2 users on `payment_records`.
+- [ ] Types regenerated if the schema changes.
+- [ ] Lint and build pass.
+- [ ] Documentation updated.
 
-**Rama objetivo.** `feat/phase-4-billing-cycle` y `feat/phase-4-whatsapp-reminders`.
+**Target Branch.** `feat/phase-4-billing-cycle` and `feat/phase-4-whatsapp-reminders`.
 
-**Estado.** Pendiente.
+**Status.** Pending.
 
-## 6. Riesgos y decisiones abiertas
+## 6. Risks and open decisions
 
-| # | Tema | Descripción | Acción propuesta |
+| # | Topic | Description | Proposed action |
 | --- | --- | --- | --- |
-| 1 | Deriva entre el esquema remoto y el repositorio | La migración del repo se escribió con supuestos sobre un esquema remoto y difiere del objetivo (ver [arquitectura](./docs/architecture.md#migración-existente-y-diferencias-con-el-esquema-objetivo)). Además, el remoto puede tener cambios hechos desde el panel. | En la Fase 1, comparar con `supabase db diff` o `supabase db pull`, y reconciliar con migraciones incrementales. |
-| 2 | Proveedor de tipo de cambio | No está confirmado el proveedor (tipo Cucu), ni su endpoint, formato, límites o términos de uso. | Verificar antes de la Fase 4. Aislar la llamada en una función reemplazable. |
-| 3 | Credenciales en texto plano | `service_credentials.account_password` no está cifrada. | Evaluar Supabase Vault o `pgsodium` en la Fase 3. Mientras tanto, RLS estricta. |
-| 4 | `billing_day` limitado a 1..28 | Evita meses cortos, pero un líder con cobro el día 30 o 31 no puede usarlo. | Aceptado para el MVP. Revisar con usuarios reales. |
-| 5 | Zona horaria | El servidor corre en UTC y el negocio opera en `America/La_Paz` (UTC-4, sin horario de verano). Un cálculo en UTC puede caer un día antes o después. | Calcular fechas con la zona `America/La_Paz` y probar los límites de día. |
-| 6 | Límites de Vercel Cron en Hobby | Solo una ejecución diaria por cron y sin precisión de minuto (puede ejecutarse dentro de la hora programada). | Diseñar los handlers idempotentes y tolerantes a retrasos. Subir de plan si hace falta mayor frecuencia. |
-| 7 | `proxy.ts` y `/api/cron/*` | El `matcher` actual cubre `/api/cron/*`, y el proxy redirige a `/auth/login` a quien no tenga sesión. | Excluir `/api/cron` del proxy en la Fase 4. |
-| 8 | Rama de integración `dev` vs `develop` | Existía `dev` (local y remota) con el trabajo más reciente. La convención del proyecto es `develop`, que se creó a partir de `dev`. | Decisión del dueño: retirar `dev` cuando se confirme el remoto. Ver [git-workflow](./docs/git-workflow.md). |
-| 9 | Archivos locales de la CLI en git | `supabase/.temp/` está versionado (incluye `linked-project.json`). | Agregar a `.gitignore` en la Fase 1. |
-| 10 | Seguridad del enlace de invitación | Quien tenga el `invite_code` puede unirse. | Entropía suficiente y opción de regenerar el código. Evaluar aprobación del líder. |
-| 11 | Sin pruebas automatizadas | Las pruebas de RLS son manuales. | Evaluar pruebas SQL (`pgTAP`) o scripts con dos usuarios en la Fase 2 o 3. |
+| 1 | Drift between the remote schema and the repository | The repo migration was written with assumptions about a remote schema and differs from the target (see [architecture](./docs/architecture.md#existing-migration-and-differences-from-the-target-schema)). The remote may also have changes made from the dashboard. | In Phase 1, compare with `supabase db diff` or `supabase db pull`, and reconcile with incremental migrations. |
+| 2 | Exchange rate provider | The provider (Cucu-style) is not confirmed, nor are its endpoint, format, limits or terms of use. | Verify before Phase 4. Isolate the call in a replaceable function. |
+| 3 | Plain-text credentials | `service_credentials.account_password` is not encrypted. | Evaluate Supabase Vault or `pgsodium` in Phase 3. Meanwhile, strict RLS. |
+| 4 | `billing_day` limited to 1..28 | Avoids short months, but a Leader who bills on the 30th or 31st cannot use it. | Accepted for the MVP. Review with real users. |
+| 5 | Time zone | The server runs in UTC and the business operates in `America/La_Paz` (UTC-4, no daylight saving time). A calculation in UTC can land a day earlier or later. | Calculate dates in the `America/La_Paz` time zone and test the day boundaries. |
+| 6 | Vercel Cron limits on Hobby | Only one run per day per cron and no minute-level precision (it may run at any time within the scheduled hour). | Design the handlers to be idempotent and tolerant of delays. Upgrade the plan if a higher frequency is needed. |
+| 7 | `proxy.ts` and `/api/cron/*` | The current `matcher` covers `/api/cron/*`, and the proxy redirects anyone without a session to `/auth/login`. | Exclude `/api/cron` from the proxy in Phase 4. |
+| 8 | Integration branch `dev` vs `develop` | `dev` existed (local and remote) with the most recent work. The project convention is `develop`, which was created from `dev`. | Owner's decision: retire `dev` once the remote is confirmed. See [git-workflow](./docs/git-workflow.md). |
+| 9 | CLI local files in git | `supabase/.temp/` is tracked (it includes `linked-project.json`). | Add it to `.gitignore` in Phase 1. |
+| 10 | Invite link security | Anyone with the `invite_code` can join. | Sufficient entropy and an option to regenerate the code. Evaluate Leader approval. |
+| 11 | No automated tests | RLS tests are manual. | Evaluate SQL tests (`pgTAP`) or two-user scripts in Phase 2 or 3. |
 
-## 7. Variables de entorno
+## 7. Environment variables
 
-Solo nombres. Los valores van en `.env.local` (no versionado) y en la configuración de Vercel.
+Names only. Values go in `.env.local` (not committed) and in the Vercel configuration.
 
-| Variable | Propósito | Exposición | En `.env.example` |
+| Variable | Purpose | Exposure | In `.env.example` |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | URL del proyecto Supabase. | Pública | Sí |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Clave publishable (sujeta a RLS). | Pública | Sí |
-| `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` | Secreto del cliente OAuth de Google. | Solo servidor | Sí |
-| `SUPABASE_SERVICE_ROLE_KEY` | Clave service role para `getAdminClient()`. Omite RLS. | Solo servidor | No (falta) |
-| `CRON_SECRET` | Secreto que autentica las llamadas de Vercel Cron a `/api/cron/*`. | Solo servidor | No (falta) |
-| `FX_API_URL` | URL del proveedor de tipo de cambio USD a BOB. | Solo servidor | No (falta) |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. | Public | Yes |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key (subject to RLS). | Public | Yes |
+| `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET` | Google OAuth client secret. | Server only | Yes |
+| `SUPABASE_SERVICE_ROLE_KEY` | Service role key for `getAdminClient()`. Bypasses RLS. | Server only | No (missing) |
+| `CRON_SECRET` | Secret that authenticates Vercel Cron calls to `/api/cron/*`. | Server only | No (missing) |
+| `FX_API_URL` | URL of the USD to BOB exchange rate provider. | Server only | No (missing) |
