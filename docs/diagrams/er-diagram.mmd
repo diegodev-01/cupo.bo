@@ -1,0 +1,99 @@
+%% Esquema objetivo (Fase 1). Debe reconciliarse con el proyecto Supabase remoto.
+%% auth_users representa a auth.users (tabla gestionada por Supabase Auth).
+erDiagram
+    auth_users ||--|| profiles : "has profile"
+    profiles ||--o{ groups : "owns"
+    groups ||--o{ group_members : "has members"
+    profiles ||--o{ group_members : "joins"
+    groups ||--o{ group_services : "offers"
+    group_services ||--o| service_credentials : "has vault"
+    group_services ||--o{ service_subscriptions : "has seats"
+    profiles ||--o{ service_subscriptions : "subscribes"
+    service_subscriptions ||--o{ payment_records : "bills"
+    exchange_rates ||--o{ payment_records : "prices"
+    profiles ||--o{ payment_records : "reviews (reviewed_by)"
+
+    auth_users {
+        uuid id PK "managed by Supabase Auth"
+    }
+
+    profiles {
+        uuid id PK, FK "auth.users.id ON DELETE CASCADE"
+        text full_name
+        text avatar_url
+        text whatsapp_phone "E.164, used for wa.me"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    groups {
+        uuid id PK
+        text name
+        uuid owner_id FK "profiles.id"
+        text invite_code UK
+        timestamptz created_at
+    }
+
+    group_members {
+        uuid group_id PK, FK "groups.id ON DELETE CASCADE"
+        uuid user_id PK, FK "profiles.id"
+        member_role role "LEADER or MEMBER"
+        timestamptz joined_at
+    }
+
+    group_services {
+        uuid id PK
+        uuid group_id FK "groups.id"
+        text name
+        numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
+        int max_seats "CHECK > 0"
+        smallint billing_day "CHECK 1..28"
+        text qr_image_path "bucket service-qrs"
+        boolean is_active
+        timestamptz created_at
+    }
+
+    service_credentials {
+        uuid service_id PK, FK "group_services.id ON DELETE CASCADE"
+        text account_email
+        text account_password
+        text invite_link
+        text extra_instructions
+        timestamptz updated_at
+    }
+
+    service_subscriptions {
+        uuid id PK
+        uuid service_id FK "group_services.id"
+        uuid user_id FK "profiles.id"
+        subscription_status status "ACTIVE or CANCELLED"
+        timestamptz joined_at
+        timestamptz cancelled_at
+    }
+
+    payment_records {
+        uuid id PK
+        uuid subscription_id FK "service_subscriptions.id"
+        date period_start UK "UK with subscription_id"
+        date due_date
+        numeric amount_usd "numeric(10,2)"
+        numeric amount_bob "numeric(12,2)"
+        bigint exchange_rate_id FK "exchange_rates.id"
+        payment_status status "default PENDING"
+        text receipt_path "bucket payment-receipts"
+        timestamptz submitted_at
+        uuid reviewed_by FK "profiles.id"
+        timestamptz reviewed_at
+        text rejection_reason
+        timestamptz created_at
+    }
+
+    exchange_rates {
+        bigint id PK "identity"
+        text base UK "default USD"
+        text target UK "default BOB"
+        numeric rate "numeric(12,4)"
+        text source
+        date rate_date UK "UK (base, target, rate_date)"
+        timestamptz fetched_at
+    }

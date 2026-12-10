@@ -1,0 +1,31 @@
+sequenceDiagram
+    autonumber
+    participant C as Vercel Cron
+    participant R as Route Handler /api/cron/exchange-rate
+    participant FX as FX API (FX_API_URL)
+    participant DB as Supabase DB
+    actor U as Cliente (navegador)
+    participant SC as Server Component
+
+    C->>R: GET /api/cron/exchange-rate (Authorization Bearer CRON_SECRET)
+    alt Secreto inválido o ausente
+        R-->>C: 401 Unauthorized
+    else Secreto válido
+        R->>FX: GET tipo de cambio USD a BOB
+        alt La API responde correctamente
+            FX-->>R: JSON con la tasa
+            R->>R: Valida respuesta (número finito y mayor que 0)
+            R->>DB: getAdminClient().upsert exchange_rates (base, target, rate_date)
+            DB-->>R: OK
+            R-->>C: 200 OK
+        else La API falla o la respuesta no es válida
+            FX--xR: Error, timeout o datos inválidos
+            R->>R: Registra el error y conserva la última tasa
+            R-->>C: 502 Bad Gateway
+        end
+    end
+
+    U->>SC: Abre un servicio o el dashboard
+    SC->>DB: SELECT última tasa USD a BOB (RLS: authenticated puede leer)
+    DB-->>SC: rate
+    SC-->>U: Monto en BOB calculado con la tasa
