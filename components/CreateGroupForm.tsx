@@ -6,26 +6,36 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ActionState } from "@/lib/groups";
+import { GROUP_NAME_MAX, GROUP_NAME_MIN } from "@/lib/validation";
 
 export function CreateGroupForm() {
   const [state, action, pending] = useActionState<ActionState, FormData>(
     createGroupAction,
     undefined,
   );
-
   return (
-    <form action={action} className="flex flex-col gap-3">
+    // React 19 resets the uncontrolled fields once the action finishes, so the input is
+    // empty again after the group is created and the user is redirected.
+    <form action={action} className="flex flex-col gap-3" aria-busy={pending}>
       <div className="grid gap-2">
         <Label htmlFor="group-name">Nombre del grupo</Label>
         <Input
           id="group-name"
           name="name"
           required
-          maxLength={80}
+          minLength={GROUP_NAME_MIN}
+          maxLength={GROUP_NAME_MAX}
           placeholder="Ej. Familia Netflix"
+          autoComplete="off"
+          aria-invalid={state?.error ? true : undefined}
+          aria-describedby={state?.error ? "group-name-error" : undefined}
         />
       </div>
-      {state?.error && <p className="text-sm text-red-500">{state.error}</p>}
+      {state?.error && (
+        <p id="group-name-error" role="alert" className="text-sm text-red-500">
+          {state.error}
+        </p>
+      )}
       <Button type="submit" disabled={pending}>
         {pending ? "Creando..." : "Crear grupo"}
       </Button>

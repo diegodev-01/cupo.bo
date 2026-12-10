@@ -22,7 +22,7 @@ async function GroupList() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/auth/login");
+  if (!user) redirect("/auth/login?next=/dashboard");
 
   const { data, error } = await supabase
     .from("group_members")
@@ -31,10 +31,20 @@ async function GroupList() {
     .returns<Row[]>();
 
   if (error) {
-    return <p className="text-sm text-red-500">{error.message}</p>;
+    console.error("dashboard: group_members query failed", {
+      code: error.code,
+      message: error.message,
+    });
+    return (
+      <p role="alert" className="text-sm text-red-500">
+        No se pudieron cargar tus grupos. Inténtalo de nuevo.
+      </p>
+    );
   }
 
-  const rows = (data ?? []).filter((r) => r.groups);
+  const rows = (data ?? [])
+    .filter((r) => r.groups)
+    .sort((a, b) => a.groups!.name.localeCompare(b.groups!.name, "es"));
   if (rows.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -45,20 +55,25 @@ async function GroupList() {
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <ul className="grid gap-4 sm:grid-cols-2">
       {rows.map(({ role, groups }) => (
-        <Link key={groups!.id} href={`/dashboard/groups/${groups!.id}`}>
-          <Card className="transition-colors hover:bg-accent">
-            <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-lg">{groups!.name}</CardTitle>
-              <Badge variant={role === "LEADER" ? "default" : "secondary"}>
-                {role === "LEADER" ? "Líder" : "Miembro"}
-              </Badge>
-            </CardHeader>
-          </Card>
-        </Link>
+        <li key={groups!.id}>
+          <Link
+            href={`/dashboard/groups/${groups!.id}`}
+            className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Card className="transition-colors hover:bg-accent">
+              <CardHeader className="flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-lg">{groups!.name}</CardTitle>
+                <Badge variant={role === "LEADER" ? "default" : "secondary"}>
+                  {role === "LEADER" ? "Líder" : "Miembro"}
+                </Badge>
+              </CardHeader>
+            </Card>
+          </Link>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
@@ -68,7 +83,11 @@ export default function DashboardPage() {
       <section className="flex flex-col gap-4">
         <h1 className="text-2xl font-bold">Mis grupos</h1>
         <Suspense
-          fallback={<p className="text-sm text-muted-foreground">Cargando...</p>}
+          fallback={
+            <p role="status" className="text-sm text-muted-foreground">
+              Cargando...
+            </p>
+          }
         >
           <GroupList />
         </Suspense>
