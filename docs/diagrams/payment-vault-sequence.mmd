@@ -3,9 +3,9 @@ sequenceDiagram
     actor M as Member
     participant A as App (Next.js on Amplify)
     participant DB as Amplify backend (data API, RLS and triggers)
-    participant S as S3 bucket (payment-receipts/ prefix)
+    participant S as Cloudflare R2 (private bucket)
     actor L as Leader
-    participant C as Billing cron (GitHub Actions)
+    participant C as Daily cron (GitHub Actions)
 
     M->>A: Joins a service (subscribeToServiceAction)
     A->>DB: rpc ensure_profile (idempotent)
@@ -18,27 +18,29 @@ sequenceDiagram
     M->>A: Opens the group page
     A->>DB: SELECT payment_records and service_credentials (as the user, RLS)
     DB-->>A: PENDING record, credentials hidden (0 rows)
-    A->>A: Presign GET for the leader QR (service-qrs/ key read through RLS, 1 h)
+    A->>A: Sign a GET URL for the leader QR (key matched to a row read through RLS, 10 min)
     A-->>M: QR, amount in Bs. and vault locked
 
     M->>M: Pays with the bank app (outside the system)
     M->>A: submitPaymentReceiptAction(recordId, file)
-    A->>DB: SELECT the record as the user (RLS proves access)
-    A->>A: Checks owner, status PENDING or REJECTED, not the leader, size and magic bytes
-    A->>S: PutObject payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext (server side)
+    A->>DB: authorizeReceiptUpload: SELECT the record as the user (RLS proves access)
+    A->>A: Checks owner, ACTIVE subscription, status PENDING or REJECTED, not the leader, then size and magic bytes
+    A->>S: PutObject receipts/{group_id}/{record_id}/{user_id}/{uuid}.ext (server side, ContentType from the bytes)
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: enforce_payment_transition checks the key is inside the member prefix
+    Note over DB: enforce_payment_transition checks the key prefix receipts/{group_id}/{record_id}/{auth.uid()}/
     alt The update fails
-        A->>S: DeleteObject the new key (own prefix only)
+        A->>DB: SELECT the record (does it reference the new key?)
+        A->>S: DeleteObject the new key (server only, when nothing references it)
         A-->>M: Error message
     else The update succeeds and an older receipt exists
-        A->>S: DeleteObject the previous key (own prefix only)
+        A->>DB: SELECT the record (new key stored, UNDER_REVIEW)
+        A->>S: DeleteObject the previous key (server only)
         A-->>M: Receipt under review
     end
 
     L->>A: Opens the group page
     A->>DB: SELECT payment_records of the group with member names
-    A->>A: Presign GET for each receipt_path the leader can read (1 h)
+    A->>A: Sign a 10 minute GET URL for each receipt_path that matches a row the leader can read
     A-->>L: Review queue, UNDER_REVIEW first
 
     alt Approve a receipt
@@ -68,7 +70,7 @@ sequenceDiagram
         A-->>M: Vault locked
     end
 
-    C->>A: GET /api/cron/billing-cycle once a day (Bearer CRON_SECRET)
+    C->>A: GET /api/cron/billing-cycle, step 2 of the daily workflow (Bearer CRON_SECRET)
     A->>DB: generate_billing_records(today, rate, rate_date) as service_role (SigV4)
     Note over DB: Inserts a PENDING record for each ACTIVE subscription whose current period has none
     M->>A: Opens the group page in the new period

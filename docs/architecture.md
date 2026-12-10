@@ -1,8 +1,8 @@
 # cupo.bo Architecture
 
-Technical architecture of cupo.bo. Phases 1 to 4 were built on Supabase and Vercel. The app is moving to AWS Amplify (Gen 3): hosting, PostgreSQL, auth and storage. This document describes the **target design on Amplify** and says where the code has not caught up yet. The roadmap and user stories are in [`planning.md`](../planning.md) (phase 5 covers the migration). The branch and commit conventions are in [`git-workflow.md`](./git-workflow.md).
+Technical architecture of cupo.bo. Phases 1 to 4 were built on Supabase and Vercel. The app is moving to AWS Amplify (Gen 3) for hosting, PostgreSQL and auth, with files in Cloudflare R2. This document describes the **target design** and says where the code has not caught up yet. The roadmap and user stories are in [`planning.md`](../planning.md) (phase 5 covers the migration). The branch and commit conventions are in [`git-workflow.md`](./git-workflow.md).
 
-> **Migration status.** Done in the repository: Amplify configuration and adapter (`amplify.jsonc`), the Gen 3 schema (`migrations/20261210000000_initial_schema.sql`), auth, session handling and the three backend clients (`lib/backend/*`). **Not done yet:** object storage (`lib/storage/` is a stub that reports "not configured", so QR and receipt uploads fail until the S3 integration exists), the GitHub Actions cron workflow, and the review of the dashboard queries against the Gen 3 limits. The schema was tested against a throwaway PostgreSQL 17 with Gen 3 stubs and against the real local Amplify backend (`aws amplifygen3 local run`). Nothing has been deployed to AWS yet. This is a fresh start: no Supabase data is migrated.
+> **Migration status.** Done in the repository: Amplify configuration and adapter (`amplify.jsonc`), the Gen 3 schema (`migrations/20261210000000_initial_schema.sql`), auth, session handling and the three backend clients (`lib/backend/*`), object storage on Cloudflare R2 (`lib/storage/*`) and the GitHub Actions cron workflow. **Not done yet:** the review of the dashboard queries against the Gen 3 limits, and everything that needs a deployment or a real R2 bucket. The schema was tested against a throwaway PostgreSQL 17 with Gen 3 stubs (219 checks) and against the real local Amplify backend (`aws amplifygen3 local run`). Storage and the user flows were tested against that local backend with MinIO standing in for R2: nothing has run against a real R2 bucket or a deployed backend. This is a fresh start: no Supabase data is migrated.
 
 ## Contents
 
@@ -22,7 +22,7 @@ Technical architecture of cupo.bo. Phases 1 to 4 were built on Supabase and Verc
 
 cupo.bo lets a group of people in Bolivia split subscriptions (streaming, AI, etc.) without a payment gateway. The Leader of the group publishes a payment QR, Members subscribe to services and pay from their bank app, upload the receipt, and the Leader approves it manually (or marks it paid in cash). Once the payment of the current billing period is approved, the Member can see the service credentials. Prices are in USD. Each charge freezes the BOB amount with the exchange rate of the day it is created.
 
-Stack: Next.js 16.5 (App Router, Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui (new-york), AWS Amplify Gen 3 (Hosting, backend with PostgreSQL 17 and Better Auth, S3 integration) and GitHub Actions (crons). Package manager: pnpm (hoisted `node_modules`).
+Stack: Next.js 16.5 (App Router, Cache Components, no `src/`), React 19, Tailwind CSS 3, shadcn/ui (new-york), AWS Amplify Gen 3 (Hosting, backend with PostgreSQL 17 and Better Auth), Cloudflare R2 (files) and GitHub Actions (crons). Package manager: pnpm (hoisted `node_modules`).
 
 How the Amplify backend works (docs: [How the Amplify backend works](https://docs.aws.amazon.com/amplify/latest/userguide/backend-how-it-works.html)):
 
@@ -50,7 +50,7 @@ flowchart LR
         end
     end
 
-    S3[("S3 bucket<br/>service-qrs/<br/>payment-receipts/")]
+    R2[("Cloudflare R2 bucket (private)<br/>qrs/<br/>receipts/")]
     FX["Cucu BCB API<br/>apibcb.cucu.bo"]
     Cron["GitHub Actions<br/>daily-cron.yml"]
 
@@ -63,8 +63,9 @@ flowchart LR
     RSC -->|"publishable key + user JWT"| API
     SA -->|"publishable key + user JWT"| API
     API --> PG
-    RSC -->|"presigned GET after an RLS read"| S3
-    SA -->|"PutObject / DeleteObject (server side)"| S3
+    RSC -->|"signs 10 min GET URLs locally, only after an RLS read"| R2
+    Browser -->|"image GET with a signed URL"| R2
+    SA -->|"PutObject / DeleteObject (server side, after an RLS read)"| R2
     RSC --> FXL
     Cron -->|"GET + Bearer CRON_SECRET"| RH
     RH --> FXL
@@ -144,7 +145,7 @@ Enums:
 %% Schema as defined by migrations/20261210000000_initial_schema.sql (Amplify Gen 3, PostgreSQL 17).
 %% auth_user stands for auth."user" (managed by Amplify auth). Its id is text, not uuid.
 %% payment_records copies the exchange rate when the charge is created; there is no foreign key.
-%% qr_image_path and receipt_path hold S3 keys of the single connected bucket.
+%% qr_image_path and receipt_path hold object keys of the private Cloudflare R2 bucket (database-checked layouts).
 erDiagram
     auth_user ||--|| profiles : "has profile (ensure_profile)"
     auth_user ||--o{ groups : "owns (owner_id)"
@@ -193,7 +194,7 @@ erDiagram
         numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
         int max_seats "CHECK > 0"
         int billing_day "CHECK 1..28"
-        text qr_image_path "S3 key service-qrs/..."
+        text qr_image_path "R2 key qrs/group/service/file"
         boolean is_active "default true"
         timestamptz created_at
     }
@@ -225,7 +226,7 @@ erDiagram
         numeric amount_bob "numeric(12,2), frozen"
         date rate_date "day of the rate, NULL if hard-coded"
         payment_status status "default PENDING"
-        text receipt_path "S3 key payment-receipts/..."
+        text receipt_path "R2 key receipts/group/record/user/file"
         timestamptz submitted_at
         text reviewed_by FK "auth.user.id ON DELETE SET NULL"
         timestamptz reviewed_at
@@ -269,7 +270,7 @@ Source: [`diagrams/er-diagram.mmd`](./diagrams/er-diagram.mmd).
 `group_id` (FK to `groups`, `ON DELETE CASCADE`), `user_id` (`text`, FK to `auth."user"`), `role`, `joined_at`. Composite PK `(group_id, user_id)`. A trigger on `groups` inserts the owner as `LEADER` after every `INSERT`. An `AFTER DELETE` trigger cancels the departing member's subscriptions (see section 5).
 
 **`group_services`**. A shared service within a group.
-`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`int`, `CHECK` between 1 and 28, a normal validated constraint), `qr_image_path` (S3 key `service-qrs/{group_id}/{uuid}.{ext}`), `is_active` (`boolean`, default `true`), `created_at`. An inactive service accepts no new subscriptions and gets no new charges.
+`id`, `group_id`, `name`, `price_per_seat_usd` (`numeric(10,2)`, `CHECK > 0`), `max_seats` (`int`, `CHECK > 0`), `billing_day` (`int`, `CHECK` between 1 and 28, a normal validated constraint), `qr_image_path` (R2 key `qrs/{group_id}/{id}/{uuid}.{ext}`, enforced by the check `group_services_qr_path_layout`), `is_active` (`boolean`, default `true`), `created_at`. An inactive service accepts no new subscriptions and gets no new charges.
 
 **`service_credentials`**. Service credentials, 1:1 relationship.
 `service_id` (PK and FK to `group_services`, `ON DELETE CASCADE`), `account_email`, `account_password`, `invite_link`, `extra_instructions`. There is no `updated_at`. Passwords are stored in plain text (see [Security](#10-security)).
@@ -278,7 +279,7 @@ Source: [`diagrams/er-diagram.mmd`](./diagrams/er-diagram.mmd).
 `id`, `service_id` (`ON DELETE CASCADE`), `user_id` (`text`, FK to **`profiles`**, `ON DELETE CASCADE`), `status` (`subscription_status`, default `ACTIVE`), `joined_at`, `cancelled_at`. The FK targets `profiles` (not `auth."user"`) because `lib/billing/queries.ts` embeds `profiles(...)` through this relationship and PostgREST embeds follow foreign keys. Partial unique index `(service_id, user_id) WHERE status = 'ACTIVE'`, plus indexes on `user_id` and `service_id`. A `CANCELLED` row is history: leaving and joining again creates a new row.
 
 **`payment_records`**. One charge per subscription and billing period.
-`id`, `subscription_id` (`ON DELETE CASCADE`), `period_start`, `due_date`, `amount_usd` (`numeric(10,2)`, `CHECK > 0`), `exchange_rate_applied` (`numeric(12,4)`, `CHECK > 0`), `amount_bob` (`numeric(12,2)`), `rate_date` (day of the rate used, `NULL` when the hard-coded fallback was used), `status` (`payment_status`, default `PENDING`), `receipt_path` (S3 key `payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}`), `submitted_at`, `reviewed_by` (`text`, FK to `auth."user"`, `ON DELETE SET NULL`), `reviewed_at`, `rejection_reason` (`CHECK` length ≤ 300), `needs_reminder` (default `false`), `last_reminded_at`, `created_at`. Constraint `UNIQUE(subscription_id, period_start)`. `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start` and `due_date` are immutable for end users: the BOB amount is **locked at creation**, even if the rate or the service price changes later.
+`id`, `subscription_id` (`ON DELETE CASCADE`), `period_start`, `due_date`, `amount_usd` (`numeric(10,2)`, `CHECK > 0`), `exchange_rate_applied` (`numeric(12,4)`, `CHECK > 0`), `amount_bob` (`numeric(12,2)`), `rate_date` (day of the rate used, `NULL` when the hard-coded fallback was used), `status` (`payment_status`, default `PENDING`), `receipt_path` (R2 key `receipts/{group_id}/{id}/{user_id}/{uuid}.{ext}`, where `{id}` is this record's id, enforced by `enforce_payment_transition`), `submitted_at`, `reviewed_by` (`text`, FK to `auth."user"`, `ON DELETE SET NULL`), `reviewed_at`, `rejection_reason` (`CHECK` length ≤ 300), `needs_reminder` (default `false`), `last_reminded_at`, `created_at`. Constraint `UNIQUE(subscription_id, period_start)`. `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start` and `due_date` are immutable for end users: the BOB amount is **locked at creation**, even if the rate or the service price changes later.
 
 **`exchange_rates`**. One row per base, target and La Paz day.
 `id` (`bigint` identity), `base` (default `'USD'`), `target` (default `'BOB'`), `rate` (`numeric(12,4)`), `fetched_at`, `rate_date` (`NOT NULL`, default today in La Paz), `effective_date` (the date the provider says the rate applies from), `source` (`'bcb'` for rows written by the app), `is_fallback` (default `false`). Unique constraint `(base, target, rate_date)`.
@@ -321,7 +322,7 @@ All are `SECURITY DEFINER` with `set search_path = ''` unless noted.
 | `has_approved_payment(service_id)` | helper | authenticated | The caller has an `ACTIVE` subscription to the service and an `APPROVED` record for the current period. |
 | `get_group_by_invite(code)` | RPC | anon, authenticated | Returns only `id`, `name`, `owner_name`, `member_count`. |
 | `join_group_by_invite(code)` | RPC | authenticated | Inserts the caller as `MEMBER`, never downgrades a `LEADER`. |
-| `create_group_service(...)` | RPC (`SECURITY INVOKER`) | authenticated | Inserts the service and its credentials in one transaction. |
+| `create_group_service(p_group_id, p_service_id, ...)` | RPC (`SECURITY INVOKER`) | authenticated | Inserts the service (with the caller's id, so its QR can be uploaded first) and its credentials in one transaction. A null id raises `INVALID_SERVICE_ID`, an existing id `SERVICE_ID_TAKEN`. |
 | `cancel_service_subscription(subscription_id)` | RPC | authenticated | Cancels the caller's own subscription, frees the seat, keeps history and deletes receipt-less `PENDING` records. Errors `28000` and `SUBSCRIPTION_NOT_FOUND` (`P0002`, also for someone else's). |
 | `get_service_seat_counts(group_id)` | RPC | authenticated | `(service_id, active_seats)` for every service of the group, empty for non-members. |
 | `generate_billing_records(today, rate, rate_date)` | RPC | service_role only | See [billing cycle](#billing-cycle). |
@@ -349,7 +350,7 @@ RLS does not restrict columns, so an allowed `UPDATE` could change any field. Fo
 
 - Rejects any change to `amount_usd`, `exchange_rate_applied`, `amount_bob`, `rate_date`, `period_start`, `due_date`, `subscription_id` and `created_at` (`INVALID_TRANSITION`).
 - **Leader** (also a leader who subscribed to their own service): may not touch `receipt_path` or `submitted_at`. Without a status change only `needs_reminder` and `last_reminded_at` may change. Allowed transitions: `UNDER_REVIEW → APPROVED|REJECTED` and `PENDING → APPROVED` (cash payment). `REJECTED` needs a trimmed `rejection_reason` of 1 to 300 characters, `APPROVED` clears it. It sets `reviewed_by` and `reviewed_at`.
-- **Subscriber** (owner of an `ACTIVE` subscription): only `PENDING|REJECTED → UNDER_REVIEW`, with a `receipt_path` equal to `payment-receipts/{group_id}/{service_id}/{user_id}/{file}` (one file segment). It cannot change the review fields or the reminder fields. It sets `submitted_at` and clears `rejection_reason`.
+- **Subscriber** (owner of an `ACTIVE` subscription): only `PENDING|REJECTED → UNDER_REVIEW`, with a `receipt_path` equal to `receipts/{group_id}/{record_id}/{user_id}/{file}` (one file segment, the ids taken from the row and `auth.uid()`). It cannot change the review fields or the reminder fields. It sets `submitted_at` and clears `rejection_reason`.
 - Anything else raises `INVALID_TRANSITION`.
 - Everything is allowed without an end user: migrations (`auth.uid()` is null) and `service_role` requests. **A `service_role` request does not have a null `auth.uid()` on Amplify**: the data API sets a placeholder subject (`local-service-role` on the local backend). The trigger therefore also checks the `role` claim (`auth.jwt()->>'role'`, then `current_setting('role')`). Relying on a null uid made `generate_billing_records` fail with `INVALID_TRANSITION` during testing.
 
@@ -389,30 +390,69 @@ RLS does not restrict columns, so an allowed `UPDATE` could change any field. Fo
 
 ## 6. Storage
 
-**Target design (not implemented yet).** One S3 bucket, connected to the Amplify app with the S3 integration (`aws amplifygen3 integration connect s3 --name storage --id <bucket> --env <env>`), which sets `BUCKET_NAME` and `BUCKET_REGION` and lets the server code call `GetObject`, `PutObject`, `DeleteObject` and `ListBucket` with the environment's role. Public access to the bucket is blocked and the browser never gets bucket credentials.
+QR codes and receipts live in one private **Cloudflare R2** bucket. R2 implements the S3 API, so the app uses `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`. The Cloudflare documentation says: the endpoint is `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, the region is `auto` (an empty value or `us-east-1` alias to it), presigned URLs can be made for `GET`, `PUT`, `HEAD` and `DELETE` and last from 1 second to 7 days, and the URL is created locally with no request to R2 ([S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/), [Presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)).
 
-| Prefix | Key | Written by | Read by | Deleted by |
-| --- | --- | --- | --- | --- |
-| `service-qrs/` | `service-qrs/{group_id}/{uuid}.{ext}` | The server, after checking that the caller leads the group (RLS write on `group_services`) | Group Members, through a presigned GET | The server (replaced or failed uploads) |
-| `payment-receipts/` | `payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}` | The server, after checking the record through RLS | The owner and the group's Leader, through a presigned GET | The server only, inside the owner's own prefix. Users cannot delete receipts. |
+**R2 has no per-user permissions, and the app's API token can read and write every object.** So the bucket stays private (no `r2.dev` URL, no custom public domain) and access is decided in app code. The browser never receives R2 credentials, an upload URL or a way to delete.
 
-**Access is enforced in app code, not by the bucket.** The integration gives the server code access to every object, so every presign or upload is preceded by reading the owning row **through the caller's RLS client**:
+| Module | Role |
+| --- | --- |
+| `lib/storage/r2.ts` (`server-only`) | Raw access: a lazy S3 client and `putObject`, `deleteObject`, `signGetUrl`. It knows nothing about groups or payments. Only `access.ts` imports it. |
+| `lib/storage/access.ts` (`server-only`) | Authorization and the operations pages and actions use. Every function reads the owning row **through the caller's RLS client** (`lib/backend/server.ts`), never the admin client. |
 
-- Download: read `group_services.qr_image_path` or `payment_records.receipt_path` as the user. If the row comes back, presign a 1 hour GET for that key. If it does not, return nothing. This follows the pattern in [Amazon S3](https://docs.aws.amazon.com/amplify/latest/userguide/integrations-amazon-s3.html).
-- Upload: check the caller (owner of the record, leader of the group), validate the file (below), build the key from verified ids, `PutObject` from the server, then write the key into the row. The `enforce_payment_transition` trigger checks the receipt prefix. If the row update fails, delete the object.
-- Cleanup of obsolete receipts uses the server's own storage credentials after checking that the key is inside `payment-receipts/{group}/{service}/{caller}/` of the verified record (`removeOwnReceipt` in `app/actions/payments.ts`).
+Call sites (`app/actions/groups.ts`, `app/actions/payments.ts`, `lib/billing/queries.ts`) import `lib/storage/access.ts` only.
 
-**Today.** `lib/storage/index.ts` is the typed interface (`putObject`, `removeObjects`, `signUrls`, `qrObjectKey`, `receiptObjectKey`, `receiptFolder`) with a stub body: uploads and removals return `{ error: { message: "storage is not configured" } }` and `signUrls` logs and returns an empty map. The key builders are final, so the keys written to the database already match the trigger. Until the storage run, creating a service with a QR or uploading a receipt fails with the normal error message.
+### Keys
 
-Server-side file validation (`checkImageFile` in `lib/validation.ts`, shared with the browser for early feedback) stays as it was:
+| Object | Key | Stored in |
+| --- | --- | --- |
+| Service QR | `qrs/{group_id}/{service_id}/{uuid}.{ext}` | `group_services.qr_image_path` |
+| Receipt | `receipts/{group_id}/{payment_record_id}/{user_id}/{uuid}.{ext}` | `payment_records.receipt_path` |
+
+The server builds the key from verified ids and a random UUID, never from a file name. The database checks the layout: the check `group_services_qr_path_layout` and `enforce_payment_transition` (section 5). `create_group_service` takes the service id from the caller, so the QR is uploaded to its final key before the row exists.
+
+### Who may do what
+
+| Operation | Check (read through RLS) | Function |
+| --- | --- | --- |
+| Upload or replace a QR | The caller has the `LEADER` row in `group_members` for the group. The service belongs to that group (replace) or the id is not taken yet (create). | `authorizeQrUpload`, `uploadQr` |
+| Read a QR | The caller can read a `group_services` row (members and leader) whose `qr_image_path` equals the key. | `signQrUrls` |
+| Upload a receipt | The caller owns the `payment_records` row through an `ACTIVE` subscription, its status is `PENDING` or `REJECTED`, and the caller is not the group's leader. | `authorizeReceiptUpload`, `uploadReceipt` |
+| Read a receipt | The caller can read a `payment_records` row (the payer or the leader) whose `receipt_path` equals the key. | `signReceiptUrls` |
+| Delete | Members never delete. Only the server, and only: (a) the object it just uploaded when the database update failed, (b) the QR that an update replaced, (c) the previous receipt after a successful resubmit. An object that a row references is never deleted, so nothing is removed while a record is `UNDER_REVIEW` or `APPROVED`. | `discardQr`, `discardFailedReceipt`, `discardSupersededReceipt` |
+
+`authorize*` returns a grant (or a typed denial such as `not_leader`, `not_owner`, `not_payable`) and the upload functions accept only a grant. The `discard*` functions re-read the row before they delete: a lookup that fails or finds a reference keeps the object.
+
+### Reads
+
+`signQrUrls` and `signReceiptUrls` take a list of keys, look the rows up with one filter per 25 keys (as the caller, through RLS) and sign every key that matches a row, in one pass. The URL is `GetObjectCommand` plus `getSignedUrl` with an expiry of **10 minutes**. The QR download link adds `ResponseContentDisposition: attachment; filename="qr-<service>.<ext>"`, where the name is an ASCII slug of the service name. Signed URLs are bearer links: they are never logged (risk 34 in `planning.md`). If storage is not configured or signing fails, the functions log and return an empty map, and the pages render without images.
+
+### Writes
+
+The only upload path is a Server Action calling `PutObject` after `checkImageFile`. `ContentType` is set from the detected type, not from the client. `r2.ts` creates the client with `requestChecksumCalculation` and `responseChecksumValidation` set to `WHEN_REQUIRED`: recent SDK versions otherwise add checksums to every request, and R2 supports only some checksum algorithm and type combinations (see the table on the S3 API compatibility page). `CacheControl` is `private, max-age=300`.
+
+Server-side file validation (`checkImageFile` in `lib/validation.ts`, shared with the browser for early feedback):
 
 - Allowed types: `image/png`, `image/jpeg`, `image/webp`.
 - Maximum size: 5 MB.
-- The real type is checked from the first bytes (PNG, JPEG or WebP signature), not only from the declared `file.type`.
-- The extension is derived from the detected type, not from the original file name.
-- If a step after the upload fails, the uploaded object is deleted so no orphans are left behind.
-- Server Actions accept bodies up to 6 MB (`experimental.serverActions.bodySizeLimit`). Hosting compute has its own request limits (see Quotas).
-- The bucket can no longer enforce size or MIME type, so these checks are the only ones.
+- The real type is checked from the first bytes (PNG, JPEG or WebP signature) and must agree with the declared `file.type`.
+- The extension and `ContentType` come from the detected type, not from the file name.
+- Server Actions accept bodies up to 6 MB (`experimental.serverActions.bodySizeLimit`). Hosting compute has its own request limits (see section 11).
+- The bucket cannot enforce size or type, so these checks are the only ones.
+
+### Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `R2_ACCOUNT_ID` | Builds the endpoint. Must be alphanumeric (it becomes a host name). |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token, Object Read & Write limited to the bucket. |
+| `R2_BUCKET_NAME` | The private bucket. |
+| `R2_ENDPOINT` | Optional. Replaces the endpoint and switches to path-style addressing, for a local S3 server such as MinIO. Not for `preview` or `production`. |
+
+A missing variable throws a `StorageConfigError` that names the variables (never their values). Uploads then return an error message to the user, and reads degrade to "no image".
+
+### Tested
+
+Against MinIO and the real local Amplify backend, with real users (leader, members, outsider): leader QR upload, member QR read (view and download URLs), outsider and forged keys refused, receipt upload by the payer and read by the leader, another member and an outsider refused, uploads refused while `UNDER_REVIEW` or `APPROVED`, resubmission after `REJECTED` (old object removed only after the update, the failed concurrent upload removed, the winning one kept), expired URLs refused, `ContentType` from the magic bytes, and pages that render without storage configuration. With the R2 default endpoint the signed URL has the form `https://<bucket>.<account>.r2.cloudflarestorage.com/<key>?X-Amz-...` (checked offline). **Not verified against a real R2 bucket:** DNS and TLS of the account endpoint, token permissions and the exact checksum behavior.
 
 ## 7. Exchange rate and crons
 
@@ -431,27 +471,20 @@ The official rate is informational. Payments use the rate frozen in each `paymen
 
 ### Crons
 
-Amplify has no scheduler for the app and `pg_cron` is not allowed. The documented options are a Lambda invoked by EventBridge Scheduler, or running the job outside the backend and calling the data API ([Run a function on a schedule](https://docs.aws.amazon.com/amplify/latest/userguide/backend-lambda-schedule.html)). cupo.bo keeps its two route handlers and calls them from **GitHub Actions**. The workflow `.github/workflows/daily-cron.yml` (to be added in the FX and billing run) has two jobs and a `workflow_dispatch` trigger:
+Amplify has no scheduler for the app and `pg_cron` is not allowed. The documented options are a Lambda invoked by EventBridge Scheduler, or running the job outside the backend and calling the data API ([Run a function on a schedule](https://docs.aws.amazon.com/amplify/latest/userguide/backend-lambda-schedule.html)). cupo.bo keeps its two route handlers and calls them from **GitHub Actions**. One workflow, `.github/workflows/daily-cron.yml`, runs at `30 4 * * *` UTC (00:30 in La Paz, UTC-4 with no daylight saving time) and on `workflow_dispatch`. It has one job (`concurrency: daily-cron`, `timeout-minutes: 10`, `permissions: {}`) with two steps:
 
-```yaml
-on:
-  schedule:
-    - cron: "30 4 * * *"   # exchange-rate
-    - cron: "0 5 * * *"    # billing-cycle
-  workflow_dispatch:
-# each job: curl --fail -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "$SITE_URL/api/cron/<name>"
-```
+| Step | Route | Purpose |
+| --- | --- | --- |
+| 1 | `/api/cron/exchange-rate` | Makes sure today's rate is stored. |
+| 2 (`if: always()`) | `/api/cron/billing-cycle` | Creates the `PENDING` records of the current period and the reminder flags. It runs even when step 1 failed: billing fetches or reuses a rate by itself and refuses only on the hard fallback. |
 
-| Route | UTC schedule | Time in Bolivia | Purpose |
-| --- | --- | --- | --- |
-| `/api/cron/exchange-rate` | `30 4 * * *` | 00:30 | Makes sure today's rate is stored. |
-| `/api/cron/billing-cycle` | `0 5 * * *` | 01:00 | Creates the `PENDING` records of the current period and the reminder flags. |
+Both steps call `curl --fail-with-body --retry 3 --retry-delay 30 --max-time 60 -H "Authorization: Bearer <CRON_SECRET>" "<APP_URL>/api/cron/<route>"`. The site URL is the repository variable `APP_URL` and the secret is the repository secret `CRON_SECRET` (same value as in Amplify). In the worst case the retries of both steps exceed the 10 minute timeout.
 
 Properties of GitHub scheduled workflows that matter here:
 
 - A scheduled run can start late, especially at busy times such as the top of the hour, and a run can be skipped. The handlers are idempotent and billing catches up, so a late or missed run is recovered by the next one.
 - GitHub **disables scheduled workflows after 60 days without repository activity** in public repositories. Re-enable them in the Actions tab, or keep some activity. `workflow_dispatch` allows a manual run.
-- The workflow needs the secret `CRON_SECRET` (same value as in Amplify) and the site URL (a repository variable). A failed `curl --fail` marks the run as failed, which makes the `502` and `503` answers visible.
+- A failed `curl --fail-with-body` marks the step as failed, which makes the `502` and `503` answers visible (and prints the JSON body in the log).
 
 Rules shared by both handlers (`lib/cron.ts`):
 
@@ -518,7 +551,7 @@ Data layer:
 
 - `lib/billing/queries.ts` (`server-only`): `loadLeaderData` and `loadMemberData` run their queries in parallel with the user's session (RLS applies). Embedded selects bring member names, phone, service and credentials in one request. The history query is capped at 1000 rows, which is also the data API's hard limit per read.
 - `lib/billing/format.ts`: date text built from numeric parts and fixed Spanish month names, pinned to La Paz, so server render and hydration match. `lib/billing/types.ts`: serializable types for the client islands.
-- `lib/storage/`: signed URLs (stub until the storage run). `lib/site.ts`: `NEXT_PUBLIC_SITE_URL` or the request host, for the WhatsApp group link.
+- `lib/storage/access.ts`: signed URLs for QR and receipt images, issued only after an RLS read (section 6). `lib/site.ts`: `NEXT_PUBLIC_SITE_URL` or the request host, for the WhatsApp group link.
 - Limits to review in the dashboards run: an `authenticated` query must finish in 8 seconds, a read returns at most 1,000 rows (including embedded lists), and the proxy and server functions have 10 and 60 second limits.
 
 Freshness: the Server Actions call `revalidatePath` for `/dashboard` and the group page, so the list updates after each action. `FocusRefresh` calls `router.refresh()` when the window regains focus. There is no Realtime (the Amplify client has none).
@@ -541,9 +574,9 @@ sequenceDiagram
     actor M as Member
     participant A as App (Next.js on Amplify)
     participant DB as Amplify backend (data API, RLS and triggers)
-    participant S as S3 bucket (payment-receipts/ prefix)
+    participant S as Cloudflare R2 (private bucket)
     actor L as Leader
-    participant C as Billing cron (GitHub Actions)
+    participant C as Daily cron (GitHub Actions)
 
     M->>A: Joins a service (subscribeToServiceAction)
     A->>DB: rpc ensure_profile (idempotent)
@@ -556,27 +589,29 @@ sequenceDiagram
     M->>A: Opens the group page
     A->>DB: SELECT payment_records and service_credentials (as the user, RLS)
     DB-->>A: PENDING record, credentials hidden (0 rows)
-    A->>A: Presign GET for the leader QR (service-qrs/ key read through RLS, 1 h)
+    A->>A: Sign a GET URL for the leader QR (key matched to a row read through RLS, 10 min)
     A-->>M: QR, amount in Bs. and vault locked
 
     M->>M: Pays with the bank app (outside the system)
     M->>A: submitPaymentReceiptAction(recordId, file)
-    A->>DB: SELECT the record as the user (RLS proves access)
-    A->>A: Checks owner, status PENDING or REJECTED, not the leader, size and magic bytes
-    A->>S: PutObject payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext (server side)
+    A->>DB: authorizeReceiptUpload: SELECT the record as the user (RLS proves access)
+    A->>A: Checks owner, ACTIVE subscription, status PENDING or REJECTED, not the leader, then size and magic bytes
+    A->>S: PutObject receipts/{group_id}/{record_id}/{user_id}/{uuid}.ext (server side, ContentType from the bytes)
     A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: enforce_payment_transition checks the key is inside the member prefix
+    Note over DB: enforce_payment_transition checks the key prefix receipts/{group_id}/{record_id}/{auth.uid()}/
     alt The update fails
-        A->>S: DeleteObject the new key (own prefix only)
+        A->>DB: SELECT the record (does it reference the new key?)
+        A->>S: DeleteObject the new key (server only, when nothing references it)
         A-->>M: Error message
     else The update succeeds and an older receipt exists
-        A->>S: DeleteObject the previous key (own prefix only)
+        A->>DB: SELECT the record (new key stored, UNDER_REVIEW)
+        A->>S: DeleteObject the previous key (server only)
         A-->>M: Receipt under review
     end
 
     L->>A: Opens the group page
     A->>DB: SELECT payment_records of the group with member names
-    A->>A: Presign GET for each receipt_path the leader can read (1 h)
+    A->>A: Sign a 10 minute GET URL for each receipt_path that matches a row the leader can read
     A-->>L: Review queue, UNDER_REVIEW first
 
     alt Approve a receipt
@@ -606,7 +641,7 @@ sequenceDiagram
         A-->>M: Vault locked
     end
 
-    C->>A: GET /api/cron/billing-cycle once a day (Bearer CRON_SECRET)
+    C->>A: GET /api/cron/billing-cycle, step 2 of the daily workflow (Bearer CRON_SECRET)
     A->>DB: generate_billing_records(today, rate, rate_date) as service_role (SigV4)
     Note over DB: Inserts a PENDING record for each ACTIVE subscription whose current period has none
     M->>A: Opens the group page in the new period
@@ -630,7 +665,7 @@ sequenceDiagram
     participant DB as Amplify backend (service_role, SigV4)
     participant API as Cucu BCB API
 
-    C->>R: GET at 04:30 UTC, may start late (Authorization Bearer CRON_SECRET)
+    C->>R: GET at 04:30 UTC, step 1 of the daily workflow, may start late (Authorization Bearer CRON_SECRET)
     alt Invalid or missing secret
         R-->>C: 401 Unauthorized
     else Valid secret
@@ -705,22 +740,73 @@ stateDiagram-v2
     end note
 ```
 
+### 9.5 Storage access
+
+Authorization comes from reading the owning row through RLS, before R2 is touched. Source: [`storage-access-sequence.mmd`](./diagrams/storage-access-sequence.mmd).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (leader or member)
+    participant A as Server Action or page (Next.js)
+    participant AC as lib/storage/access.ts
+    participant DB as Amplify backend (RLS, as the user)
+    participant R as Cloudflare R2 (private bucket)
+
+    Note over U,R: Upload of a QR or a receipt
+    U->>A: Form with the image
+    A->>AC: authorizeQrUpload or authorizeReceiptUpload (db, userId, ids)
+    AC->>DB: SELECT the owning rows as the user (membership, service or payment record)
+    alt Not leader, not owner, wrong status, or a row hidden by RLS
+        DB-->>AC: No row, or a row that fails the check
+        AC-->>A: Typed denial (not_leader, not_owner, not_payable, not_found)
+        A-->>U: Error message
+    else Authorized
+        AC-->>A: Grant (group, service or record, user)
+        A->>A: checkImageFile (5 MB, magic bytes)
+        A->>AC: uploadQr or uploadReceipt (grant, file, detected type)
+        AC->>R: PutObject with ContentType from the bytes (server side)
+        A->>DB: UPDATE the row, or create_group_service, with the new key
+        Note over DB: The check constraint or enforce_payment_transition validates the key layout
+        alt The database write fails
+            A->>AC: discardQr or discardFailedReceipt (new key)
+            AC->>DB: SELECT whether a row references the key
+            AC->>R: DeleteObject the new key (only when no row references it)
+        else The write succeeds and an object was replaced
+            A->>AC: discardQr or discardSupersededReceipt (old key)
+            AC->>DB: SELECT whether the row now points at the new key
+            AC->>R: DeleteObject the old key
+        end
+    end
+
+    Note over U,R: Read through a signed URL (10 minutes)
+    U->>A: Opens the group page
+    A->>DB: SELECT services and payment records as the user (RLS)
+    A->>AC: signQrUrls or signReceiptUrls (db, keys)
+    AC->>DB: SELECT rows whose qr_image_path or receipt_path is in the keys (as the user)
+    AC->>AC: Sign GET URLs locally for the keys that match a readable row
+    AC-->>A: Map of key to URL (empty when storage is unavailable)
+    A-->>U: Page with image URLs
+    U->>R: GET with the signed URL, until it expires
+    R-->>U: Image
+```
+
 ## 10. Security
 
-- **Secrets.** `CRON_SECRET` and `GOOGLE_CLIENT_SECRET` are server-side only. They never have the `NEXT_PUBLIC_` prefix, are never written to logs and are never committed. `.env*` is kept out of git, except `.env.example` with names and placeholders. `GOOGLE_CLIENT_SECRET` is read by the backend only (`${env:GOOGLE_CLIENT_SECRET}` in `amplify.jsonc`, stored with `--secret --scope BACKEND`). `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` are public by design: grants and RLS are what protect the data.
+- **Secrets.** `CRON_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `GOOGLE_CLIENT_SECRET` are server-side only. They never have the `NEXT_PUBLIC_` prefix, are never written to logs and are never committed. `.env*` is kept out of git, except `.env.example` with names and placeholders. `GOOGLE_CLIENT_SECRET` is read by the backend only (`${env:GOOGLE_CLIENT_SECRET}` in `amplify.jsonc`, stored with `--secret --scope BACKEND`). `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` are public by design: grants and RLS are what protect the data.
 - **No service key.** There is no `service_role` key to leak. The admin client signs with the runtime's AWS role, so the control is IAM: any principal with `amplifygen3:Connect` on a branch acts as `service_role` there. Give that permission only to the Amplify execution role of the same environment, and use a separate role for `preview` and `production`.
-- **Admin client.** `lib/backend/admin.ts` includes `import 'server-only'`. It bypasses RLS. It is used by the crons and the exchange rate module. The receipt cleanup no longer needs it: it uses the server's storage credentials after verifying the key against the record and the caller's id.
+- **Admin client.** `lib/backend/admin.ts` includes `import 'server-only'`. It bypasses RLS. It is used by the crons and the exchange rate module only. Storage never uses it: `lib/storage/access.ts` reads rows as the caller.
 - **Anyone can sign up.** By default any email can create an account, so `authenticated` means "has an account", not "is approved". Every policy checks membership or ownership, never only the role. Review `emailAndPassword.disableSignUp` if the app ever becomes invite-only.
 - **`CRON_SECRET`.** A long random string stored as an Amplify secret and as a GitHub secret, sent as `Authorization: Bearer <value>`. The comparison is constant-time.
-- **File validation.** Type, size and magic bytes are validated on the server before uploading (section 6). The server builds the object key from verified identifiers, never from the name the user sends.
+- **File validation.** Type, size and magic bytes are validated on the server before uploading (section 6). The server builds the object key from verified identifiers and a random UUID, never from the name the user sends, and the database checks the key layout.
 - **Input validation.** Server Actions validate with the handwritten helpers in `lib/validation.ts`, which the forms reuse for early feedback. `zod` was not added.
 - **Open redirect.** `/auth/callback` and the auth pages validate `next` with `safeNext` so that it only accepts internal relative paths.
 - **RLS as the primary control.** Authorization does not depend on the UI. Every table has policies, and `enforce_payment_transition` validates payment changes. The actions also check roles early to give clear messages. The proxy is not an authorization layer.
 - **`SECURITY DEFINER` functions.** They use `search_path = ''`, have `EXECUTE` revoked from `public` and every API role, and are granted case by case (trigger functions to nobody). `get_group_by_invite` is the intentional exception for `anon`.
-- **Storage access in app code.** The S3 integration grants the whole bucket to the server, so a missing RLS read before presigning would expose any object. Every presign and upload must go through the helpers in `lib/storage/` after reading the owning row as the user. Presigned URLs are bearer links valid for 1 hour and are never logged.
+- **Storage access in app code.** R2 has no per-user permissions and the API token reaches every object, so a missing RLS read before an upload, a signature or a delete would expose or destroy files. Only `lib/storage/access.ts` may use `lib/storage/r2.ts`, and every function there reads the owning row as the caller first (section 6). The bucket stays private: no `r2.dev` URL and no public custom domain. Presigned URLs are bearer links valid for 10 minutes and are never logged. The R2 token is a second credential set, outside the Amplify role: scope it to the one bucket, store it as an Amplify secret and keep separate buckets and tokens for `preview` and `production`.
 - **Session cookie.** With the deployed backend on another host the session lives in a script-written cookie (`__Host-...session`), not an HTTP-only one. An XSS bug could read it. Keep dependencies and the CSP tight.
 - **Phone numbers.** The `profiles` read policy exposes `whatsapp_phone` to everyone who shares a group with the user.
-- **Receipts are evidence.** Neither members nor leaders can delete receipt objects through the app. Obsolete uploads are removed only by the server.
+- **Receipts are evidence.** Neither members nor leaders can delete receipt objects through the app. The server removes only an upload whose database update failed and a receipt that a successful resubmission replaced, never one that a row still references.
 - **Plain-text credentials (open risk).** `service_credentials.account_password` is stored unencrypted. Anyone with database access or a backup would see it, and a `service_role` principal reads it freely. When RLS unlocks a row, the plain values travel in the server render of the member's page. Application-level encryption (for example AWS KMS envelope encryption) is still to be evaluated.
 - **Invite codes.** `invite_code` is an access secret for the group. It has 48 bits of randomness and cannot be regenerated yet.
 
@@ -743,6 +829,6 @@ A new backend branch starts empty (migrations applied, no rows, no users, new pu
 
 **Deployment order.** A deployment applies the new migrations first and then builds and deploys the site, so the new site runs on the schema it was built for. Rolling the site back (`aws amplifygen3 rollback`) does **not** roll the database back. Keep each schema change compatible with the code that is live: add a column before the code reads it and drop it after no deployed code uses it.
 
-**Variables and secrets.** Listed in [`planning.md` section 7](../planning.md#7-environment-variables). Amplify sets `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` on every deployment (build and runtime). Names set with `aws amplifygen3 var set` become available on the next deployment.
+**Variables and secrets.** Listed in [`planning.md` section 7](../planning.md#7-environment-variables). Amplify sets `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` on every deployment (build and runtime). Names set with `aws amplifygen3 var set` become available on the next deployment. The R2 credentials are set as secrets (`--secret`) with the default scope, which reaches the app's build and runtime. Only secrets that the backend reads, such as `GOOGLE_CLIENT_SECRET`, use `--scope BACKEND`.
 
 **Runtime limits that shape the code.** Server-rendered function: 60 seconds. Proxy: 10 seconds. Data API: 3 s (`anon`), 8 s (`authenticated`), 120 s (`service_role`, and no answer after 60 s), 1,000 rows per read, 500 requests per second per branch. A free-plan backend that is not used for 7 days is paused, and a request does not wake it (`aws amplifygen3 backend resume`). A backend with no traffic for 5 minutes sleeps and wakes in seconds, so the first request after a quiet period is slower.

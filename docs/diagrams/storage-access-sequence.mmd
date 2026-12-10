@@ -1,0 +1,44 @@
+sequenceDiagram
+    autonumber
+    actor U as User (leader or member)
+    participant A as Server Action or page (Next.js)
+    participant AC as lib/storage/access.ts
+    participant DB as Amplify backend (RLS, as the user)
+    participant R as Cloudflare R2 (private bucket)
+
+    Note over U,R: Upload of a QR or a receipt
+    U->>A: Form with the image
+    A->>AC: authorizeQrUpload or authorizeReceiptUpload (db, userId, ids)
+    AC->>DB: SELECT the owning rows as the user (membership, service or payment record)
+    alt Not leader, not owner, wrong status, or a row hidden by RLS
+        DB-->>AC: No row, or a row that fails the check
+        AC-->>A: Typed denial (not_leader, not_owner, not_payable, not_found)
+        A-->>U: Error message
+    else Authorized
+        AC-->>A: Grant (group, service or record, user)
+        A->>A: checkImageFile (5 MB, magic bytes)
+        A->>AC: uploadQr or uploadReceipt (grant, file, detected type)
+        AC->>R: PutObject with ContentType from the bytes (server side)
+        A->>DB: UPDATE the row, or create_group_service, with the new key
+        Note over DB: The check constraint or enforce_payment_transition validates the key layout
+        alt The database write fails
+            A->>AC: discardQr or discardFailedReceipt (new key)
+            AC->>DB: SELECT whether a row references the key
+            AC->>R: DeleteObject the new key (only when no row references it)
+        else The write succeeds and an object was replaced
+            A->>AC: discardQr or discardSupersededReceipt (old key)
+            AC->>DB: SELECT whether the row now points at the new key
+            AC->>R: DeleteObject the old key
+        end
+    end
+
+    Note over U,R: Read through a signed URL (10 minutes)
+    U->>A: Opens the group page
+    A->>DB: SELECT services and payment records as the user (RLS)
+    A->>AC: signQrUrls or signReceiptUrls (db, keys)
+    AC->>DB: SELECT rows whose qr_image_path or receipt_path is in the keys (as the user)
+    AC->>AC: Sign GET URLs locally for the keys that match a readable row
+    AC-->>A: Map of key to URL (empty when storage is unavailable)
+    A-->>U: Page with image URLs
+    U->>R: GET with the signed URL, until it expires
+    R-->>U: Image

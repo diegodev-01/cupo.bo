@@ -8,7 +8,7 @@ sequenceDiagram
     participant DB as Amplify backend (service_role, SigV4)
     participant API as Cucu BCB API
 
-    C->>R: GET at 04:30 UTC, may start late (Authorization Bearer CRON_SECRET)
+    C->>R: GET at 04:30 UTC, step 1 of the daily workflow, may start late (Authorization Bearer CRON_SECRET)
     alt Invalid or missing secret
         R-->>C: 401 Unauthorized
     else Valid secret

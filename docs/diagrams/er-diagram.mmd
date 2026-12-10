@@ -1,7 +1,7 @@
 %% Schema as defined by migrations/20261210000000_initial_schema.sql (Amplify Gen 3, PostgreSQL 17).
 %% auth_user stands for auth."user" (managed by Amplify auth). Its id is text, not uuid.
 %% payment_records copies the exchange rate when the charge is created; there is no foreign key.
-%% qr_image_path and receipt_path hold S3 keys of the single connected bucket.
+%% qr_image_path and receipt_path hold object keys of the private Cloudflare R2 bucket (database-checked layouts).
 erDiagram
     auth_user ||--|| profiles : "has profile (ensure_profile)"
     auth_user ||--o{ groups : "owns (owner_id)"
@@ -50,7 +50,7 @@ erDiagram
         numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
         int max_seats "CHECK > 0"
         int billing_day "CHECK 1..28"
-        text qr_image_path "S3 key service-qrs/..."
+        text qr_image_path "R2 key qrs/group/service/file"
         boolean is_active "default true"
         timestamptz created_at
     }
@@ -82,7 +82,7 @@ erDiagram
         numeric amount_bob "numeric(12,2), frozen"
         date rate_date "day of the rate, NULL if hard-coded"
         payment_status status "default PENDING"
-        text receipt_path "S3 key payment-receipts/..."
+        text receipt_path "R2 key receipts/group/record/user/file"
         timestamptz submitted_at
         text reviewed_by FK "auth.user.id ON DELETE SET NULL"
         timestamptz reviewed_at
