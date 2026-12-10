@@ -1,31 +1,58 @@
 sequenceDiagram
     autonumber
     participant C as Vercel Cron
-    participant R as Route Handler /api/cron/exchange-rate
-    participant FX as FX API (FX_API_URL)
-    participant DB as Supabase DB
-    actor U as Client (browser)
-    participant SC as Server Component
+    participant R as Route /api/cron/exchange-rate
+    actor U as User
+    participant P as Server Component
+    participant F as getTodayExchangeRate
+    participant DB as Supabase DB (service role)
+    participant API as Cucu BCB API
 
-    C->>R: GET /api/cron/exchange-rate (Authorization Bearer CRON_SECRET)
+    C->>R: GET at 04:30 UTC (Authorization Bearer CRON_SECRET)
     alt Invalid or missing secret
         R-->>C: 401 Unauthorized
     else Valid secret
-        R->>FX: GET USD to BOB exchange rate
-        alt The API responds successfully
-            FX-->>R: JSON with the exchange rate
-            R->>R: Validates the response (finite number greater than 0)
-            R->>DB: getAdminClient().upsert exchange_rates (base, target, rate_date)
-            DB-->>R: OK
-            R-->>C: 200 OK
-        else The API fails or the response is invalid
-            FX--xR: Error, timeout or invalid data
-            R->>R: Logs the error and keeps the latest exchange rate
-            R-->>C: 502 Bad Gateway
+        R->>F: getTodayExchangeRate()
+    end
+
+    Note over U,P: Lazy path, same function as the cron
+    U->>P: Opens /dashboard or a group page
+    P->>F: getTodayExchangeRate()
+
+    Note over F: Without SUPABASE_SERVICE_ROLE_KEY the result is source fallback
+    F->>DB: SELECT exchange_rates WHERE USD to BOB and rate_date is today (La Paz)
+    alt Today's row exists
+        DB-->>F: row, source db, isFallback false
+    else No row for today
+        F->>DB: INSERT fx_fetch_log (rate_date) ON CONFLICT DO NOTHING
+        alt Claim won, or a failed or unfinished claim older than 10 minutes retaken
+            F->>API: GET https://apibcb.cucu.bo/api/v1/tc/oficial (timeout 5 s)
+            alt Valid payload (valor between 1 and 100, real fecha)
+                API-->>F: tc_oficial with valor and fecha
+                F->>DB: UPSERT exchange_rates (rate_date today, effective_date fecha, source bcb, is_fallback false)
+                F->>DB: UPDATE fx_fetch_log SET success true
+                Note over F: source bcb, isFallback false
+            else Timeout, HTTP error or unexpected payload
+                API--xF: error
+                F->>DB: UPDATE fx_fetch_log SET success false, error
+                F->>DB: SELECT latest exchange_rates ORDER BY rate_date DESC
+                alt A stored rate exists
+                    Note over F: source db-latest, isFallback true
+                else The table is empty
+                    Note over F: source fallback, FX_FALLBACK_RATE (default 6.96), not stored, isFallback true
+                end
+            end
+        else Claim lost (another request is fetching, or it failed less than 10 minutes ago)
+            F->>DB: SELECT latest exchange_rates ORDER BY rate_date DESC
+            Note over F: source db if today's row appeared meanwhile, else db-latest, else fallback
         end
     end
 
-    U->>SC: Opens a service or the dashboard
-    SC->>DB: SELECT latest USD to BOB exchange rate (RLS: authenticated can read)
-    DB-->>SC: rate
-    SC-->>U: Amount in BOB calculated with the exchange rate
+    F-->>R: FxRate
+    alt isFallback is false
+        R-->>C: 200 with rate, rateDate and source
+    else isFallback is true
+        R-->>C: 502 with rate, rateDate and source
+    end
+    F-->>P: FxRate
+    P-->>U: Amounts in Bs., with a warning when isFallback is true

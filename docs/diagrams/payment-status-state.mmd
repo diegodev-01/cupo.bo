@@ -1,14 +1,15 @@
 stateDiagram-v2
-    [*] --> PENDING : billing-cycle cron creates the charge
+    [*] --> PENDING : subscription created, or billing cycle for a new period
     PENDING --> UNDER_REVIEW : the Member uploads the receipt
+    PENDING --> APPROVED : the Leader marks it paid in cash
     UNDER_REVIEW --> APPROVED : the Leader approves
     UNDER_REVIEW --> REJECTED : the Leader rejects with a reason
-    REJECTED --> UNDER_REVIEW : the Member uploads the receipt again
+    REJECTED --> UNDER_REVIEW : the Member uploads a new receipt
     APPROVED --> [*]
 
     note right of APPROVED
         APPROVED unlocks the credentials vault
-        for the billing period
+        for that billing period only
     end note
 
     note left of UNDER_REVIEW

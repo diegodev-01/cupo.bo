@@ -2,57 +2,73 @@ sequenceDiagram
     autonumber
     actor M as Member
     participant A as App (Next.js)
-    participant DB as Supabase DB (RLS)
-    participant S as Storage (payment-receipts)
-    participant B as Bank
+    participant DB as Supabase DB (RLS and triggers)
+    participant S as Storage payment-receipts
     actor L as Leader
+    participant C as Billing cron
 
-    M->>A: Opens the service
-    A->>DB: SELECT payment_records (status PENDING) + exchange_rates (latest exchange rate)
-    DB-->>A: Charge for the billing period, amount in USD and BOB
-    A->>S: createSignedUrl for the QR (service-qrs)
-    S-->>A: Signed URL (1 h)
-    A-->>M: Shows the QR and the amount in BOB
-
-    M->>B: Pays with their bank app (outside the system)
-    B-->>M: Payment receipt
-
-    M->>A: uploadReceiptAction(paymentRecordId, file)
-    A->>A: Validates the file type and size
-    A->>S: upload to {group_id}/{service_id}/{user_id}/{payment_record_id}.{ext}
-    S-->>A: OK
-    A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
-    Note over DB: The enforce_payment_transition trigger validates PENDING or REJECTED to UNDER_REVIEW
+    M->>A: Joins a service (subscribeToServiceAction)
+    A->>DB: INSERT service_subscriptions (service_id, user_id)
+    Note over DB: enforce_seat_limit locks the service row and raises SEATS_FULL when no seat is left
+    Note over DB: handle_new_subscription inserts a PENDING payment_record with amount_usd, exchange_rate_applied and amount_bob frozen
     DB-->>A: OK
-    A-->>M: Receipt under review
+    A-->>M: Subscribed, current charge PENDING
 
-    L->>A: Opens the list of pending payments
-    A->>DB: SELECT payment_records (status UNDER_REVIEW) of the group
-    DB-->>A: Payments under review
-    A->>S: createSignedUrl for the receipt
-    S-->>A: Signed URL
-    A-->>L: Shows the receipt and the amount
+    M->>A: Opens the group page
+    A->>DB: SELECT payment_records and service_credentials (embedded)
+    DB-->>A: PENDING record, credentials hidden (0 rows)
+    A->>A: createSignedUrls for the leader QR (service-qrs, 1 h)
+    A-->>M: QR, amount in Bs. and vault locked
 
-    alt The Leader approves
-        L->>A: reviewPaymentAction(paymentRecordId, APPROVED)
-        A->>DB: UPDATE status APPROVED, reviewed_by, reviewed_at
-        Note over DB: enforce_payment_transition validates UNDER_REVIEW to APPROVED and that the actor is the Leader
-        DB-->>A: OK
-    else The Leader rejects
-        L->>A: reviewPaymentAction(paymentRecordId, REJECTED, reason)
-        A->>DB: UPDATE status REJECTED, rejection_reason
-        DB-->>A: OK
-        A-->>M: Payment rejected with a reason
-        M->>A: uploadReceiptAction (new receipt)
-        Note over M,DB: The status goes back to UNDER_REVIEW and the review is repeated
+    M->>M: Pays with the bank app (outside the system)
+    M->>A: submitPaymentReceiptAction(recordId, file)
+    A->>A: Checks owner, status PENDING or REJECTED, not the leader, size and magic bytes
+    A->>S: upload {group_id}/{service_id}/{user_id}/{record_id}-{uuid}.ext
+    A->>DB: UPDATE payment_records SET status UNDER_REVIEW, receipt_path
+    Note over DB: enforce_payment_transition checks the path is inside the member folder
+    alt The update fails
+        A->>S: remove the new object (service role, own folder only)
+        A-->>M: Error message
+    else The update succeeds and an older receipt exists
+        A->>S: remove the previous receipt (service role, own folder only)
+        A-->>M: Receipt under review
     end
 
-    M->>A: Requests the service credentials
-    A->>DB: SELECT service_credentials WHERE service_id
+    L->>A: Opens the group page
+    A->>DB: SELECT payment_records of the group with member names
+    A->>A: createSignedUrls for the receipts (payment-receipts, 1 h)
+    A-->>L: Review queue, UNDER_REVIEW first
+
+    alt Approve a receipt
+        L->>A: validatePaymentAction(recordId, APPROVED)
+        A->>DB: UPDATE status APPROVED
+        Note over DB: UNDER_REVIEW to APPROVED, reviewed_by and reviewed_at are set by the trigger
+    else Mark paid in cash, no receipt
+        L->>A: validatePaymentAction(recordId, APPROVED) after confirming
+        A->>DB: UPDATE status APPROVED
+        Note over DB: PENDING to APPROVED is allowed for the leader only
+    else Reject
+        L->>A: validatePaymentAction(recordId, REJECTED, reason)
+        A->>DB: UPDATE status REJECTED, rejection_reason (1 to 300 chars)
+        A-->>M: Shows the rejection reason
+        M->>A: submitPaymentReceiptAction (new receipt)
+        Note over M,DB: REJECTED to UNDER_REVIEW again and the reason is cleared
+    end
+
+    M->>A: Opens the group page after approval
+    A->>DB: SELECT service_credentials
     alt has_approved_payment(service_id) is true
+        Note over DB: ACTIVE subscription and an APPROVED record for the current period_start
         DB-->>A: Row with the credentials
-        A-->>M: Shows the account, password and link
-    else Payment not approved yet
+        A-->>M: Email, password, invite link and instructions
+    else No APPROVED record for the current period
         DB-->>A: 0 rows (RLS)
-        A-->>M: Credentials locked
+        A-->>M: Vault locked
     end
+
+    C->>DB: generate_billing_records(today, rate, rate_date) once a day
+    Note over DB: Inserts a PENDING record for each ACTIVE subscription whose current period has none
+    M->>A: Opens the group page in the new period
+    A->>DB: SELECT service_credentials
+    DB-->>A: 0 rows, because has_approved_payment looks at the new period_start
+    A-->>M: Vault locked again until the new payment is approved

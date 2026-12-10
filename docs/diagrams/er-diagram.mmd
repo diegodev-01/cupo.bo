@@ -1,17 +1,22 @@
-%% Target schema (Phase 1). It must be reconciled with the remote Supabase project.
-%% auth_users stands for auth.users (a table managed by Supabase Auth).
+%% Schema as defined by the migrations in supabase/migrations (Phases 2 to 4).
+%% auth_users stands for auth.users (managed by Supabase Auth).
+%% payment_records copies the exchange rate when the charge is created; there is no foreign key.
+%% payments is the Phase 2 provisional table, kept only for history (DEPRECATED).
 erDiagram
     auth_users ||--|| profiles : "has profile"
-    profiles ||--o{ groups : "owns"
+    auth_users ||--o{ groups : "owns (owner_id)"
+    auth_users ||--o{ group_members : "joins (user_id)"
     groups ||--o{ group_members : "has members"
-    profiles ||--o{ group_members : "joins"
     groups ||--o{ group_services : "offers"
     group_services ||--o| service_credentials : "has vault"
     group_services ||--o{ service_subscriptions : "has seats"
     profiles ||--o{ service_subscriptions : "subscribes"
     service_subscriptions ||--o{ payment_records : "bills"
-    exchange_rates ||--o{ payment_records : "prices"
     profiles ||--o{ payment_records : "reviews (reviewed_by)"
+    exchange_rates ||..o{ payment_records : "rate copied at creation (no FK)"
+    exchange_rates ||..o| fx_fetch_log : "same rate_date (no FK)"
+    group_services ||--o{ payments : "DEPRECATED"
+    auth_users ||--o{ payments : "DEPRECATED"
 
     auth_users {
         uuid id PK "managed by Supabase Auth"
@@ -20,52 +25,50 @@ erDiagram
     profiles {
         uuid id PK, FK "auth.users.id ON DELETE CASCADE"
         text full_name
-        text avatar_url
-        text whatsapp_phone "E.164, used for wa.me"
-        timestamptz created_at
-        timestamptz updated_at
+        text email "added by 20261124000001"
+        text avatar_url "added by 20261124000001"
+        text whatsapp_phone "E.164 CHECK, nullable, no UI yet"
     }
 
     groups {
         uuid id PK
         text name
-        uuid owner_id FK "profiles.id"
+        uuid owner_id FK "auth.users.id"
         text invite_code UK
         timestamptz created_at
     }
 
     group_members {
         uuid group_id PK, FK "groups.id ON DELETE CASCADE"
-        uuid user_id PK, FK "profiles.id"
-        member_role role "LEADER or MEMBER"
+        uuid user_id PK, FK "auth.users.id"
+        text role "CHECK LEADER or MEMBER"
         timestamptz joined_at
     }
 
     group_services {
         uuid id PK
-        uuid group_id FK "groups.id"
+        uuid group_id FK "groups.id ON DELETE CASCADE"
         text name
         numeric price_per_seat_usd "CHECK > 0, numeric(10,2)"
         int max_seats "CHECK > 0"
-        smallint billing_day "CHECK 1..28"
+        int billing_day "CHECK 1..28 (NOT VALID)"
         text qr_image_path "bucket service-qrs"
-        boolean is_active
+        boolean is_active "default true"
         timestamptz created_at
     }
 
     service_credentials {
         uuid service_id PK, FK "group_services.id ON DELETE CASCADE"
         text account_email
-        text account_password
+        text account_password "plain text"
         text invite_link
         text extra_instructions
-        timestamptz updated_at
     }
 
     service_subscriptions {
         uuid id PK
-        uuid service_id FK "group_services.id"
-        uuid user_id FK "profiles.id"
+        uuid service_id FK "group_services.id ON DELETE CASCADE"
+        uuid user_id FK "profiles.id ON DELETE CASCADE"
         subscription_status status "ACTIVE or CANCELLED"
         timestamptz joined_at
         timestamptz cancelled_at
@@ -73,18 +76,21 @@ erDiagram
 
     payment_records {
         uuid id PK
-        uuid subscription_id FK "service_subscriptions.id"
+        uuid subscription_id FK "service_subscriptions.id ON DELETE CASCADE"
         date period_start UK "UK with subscription_id"
         date due_date
-        numeric amount_usd "numeric(10,2)"
-        numeric amount_bob "numeric(12,2)"
-        bigint exchange_rate_id FK "exchange_rates.id"
+        numeric amount_usd "numeric(10,2), frozen"
+        numeric exchange_rate_applied "numeric(12,4), frozen"
+        numeric amount_bob "numeric(12,2), frozen"
+        date rate_date "day of the rate, NULL if hard-coded"
         payment_status status "default PENDING"
         text receipt_path "bucket payment-receipts"
         timestamptz submitted_at
-        uuid reviewed_by FK "profiles.id"
+        uuid reviewed_by FK "profiles.id ON DELETE SET NULL"
         timestamptz reviewed_at
-        text rejection_reason
+        text rejection_reason "max 300 chars"
+        boolean needs_reminder "set by the billing cron"
+        timestamptz last_reminded_at "set when the leader sends a reminder"
         timestamptz created_at
     }
 
@@ -93,7 +99,25 @@ erDiagram
         text base UK "default USD"
         text target UK "default BOB"
         numeric rate "numeric(12,4)"
-        text source
-        date rate_date UK "UK (base, target, rate_date)"
+        date rate_date UK "UK (base, target, rate_date), La Paz day"
+        date effective_date "date given by the provider"
+        text source "bcb"
+        boolean is_fallback "default false"
         timestamptz fetched_at
+    }
+
+    fx_fetch_log {
+        date rate_date PK "one claim per La Paz day"
+        timestamptz attempted_at
+        boolean success "NULL while in progress"
+        text error
+    }
+
+    payments {
+        uuid id PK
+        uuid service_id FK "group_services.id"
+        uuid user_id FK "auth.users.id"
+        date period
+        text status "PENDING, APPROVED or REJECTED"
+        timestamptz created_at
     }
