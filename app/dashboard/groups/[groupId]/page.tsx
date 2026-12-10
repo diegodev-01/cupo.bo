@@ -11,12 +11,8 @@ import {
 } from "@/components/ui/card";
 import { CopyInviteLink } from "@/components/CopyInviteLink";
 import { CreateServiceForm } from "@/components/CreateServiceForm";
-import {
-  formatBob,
-  formatRateDate,
-  formatUsd,
-  getLatestUsdBobRate,
-} from "@/lib/exchange-rate";
+import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
+import { formatBob, formatRateDate, formatUsd } from "@/lib/fx/format";
 import { isUuid } from "@/lib/validation";
 
 type Service = {
@@ -65,7 +61,7 @@ async function GroupDetail({ params }: { params: Promise<{ groupId: string }> })
       .eq("group_id", groupId)
       .order("created_at", { ascending: true })
       .returns<Service[]>(),
-    getLatestUsdBobRate(),
+    getTodayExchangeRate(),
   ]);
 
   const failure = groupError ?? membershipError ?? servicesError;
@@ -105,7 +101,7 @@ async function GroupDetail({ params }: { params: Promise<{ groupId: string }> })
     });
   }
 
-  const rateDate = rate ? formatRateDate(rate.fetchedAt) : "";
+  const rateDate = formatRateDate(rate.rateDate);
 
   return (
     <div className="flex flex-col gap-8">
@@ -131,11 +127,9 @@ async function GroupDetail({ params }: { params: Promise<{ groupId: string }> })
       )}
 
       <p className="text-sm text-muted-foreground">
-        {rate
-          ? `Tipo de cambio: 1 USD = Bs. ${rate.rate.toFixed(2)}${
-              rateDate ? ` (actualizado el ${rateDate})` : ""
-            }`
-          : "Tipo de cambio no disponible por el momento."}
+        {`Tipo de cambio: 1 USD = Bs. ${rate.rate.toFixed(2)}${
+          rateDate ? ` (${rate.isFallback ? "referencial, " : ""}${rateDate})` : ""
+        }`}
       </p>
 
       <section className="flex flex-col gap-4">
@@ -163,11 +157,9 @@ async function GroupDetail({ params }: { params: Promise<{ groupId: string }> })
                     <CardContent className="flex flex-col gap-3">
                       <p className="text-lg font-semibold">
                         {formatUsd(usd)}
-                        {rate && (
-                          <span className="ml-2 text-sm font-normal text-muted-foreground">
-                            ≈ {formatBob(usd * rate.rate)}
-                          </span>
-                        )}
+                        <span className="ml-2 text-sm font-normal text-muted-foreground">
+                          ≈ {formatBob(usd * rate.rate)}
+                        </span>
                       </p>
                       {qrUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element

@@ -3,6 +3,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { hasEnvVars } from "../utils";
 
 export async function updateSession(request: NextRequest) {
+  // Vercel Cron calls /api/cron/* with a bearer secret and no session: those routes check
+  // the secret themselves, so skip the session refresh and the login redirect.
+  if (request.nextUrl.pathname.startsWith("/api/cron/")) {
+    return NextResponse.next();
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
