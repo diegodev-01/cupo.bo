@@ -12,9 +12,11 @@
 --     the app calls after sign-in.
 --   * Nothing is granted by default: every table and function has explicit grants below.
 --   * Every SECURITY DEFINER function sets `search_path = ''` and qualifies every name.
---   * Files in storage (QR codes, receipts) live in S3, not here. Access to them is decided by the
---     app from the rows of group_services.qr_image_path and payment_records.receipt_path, read
---     through the caller's RLS. See docs/architecture.md.
+--   * Files (QR codes, receipts) live in a private Cloudflare R2 bucket, not here. Access to them is
+--     decided by the app from the rows of group_services.qr_image_path and
+--     payment_records.receipt_path, read through the caller's RLS. The database only enforces the
+--     key layout (see the group_services check and enforce_payment_transition). See
+--     docs/architecture.md.
 --
 -- Sections:
 --    1. Enums
@@ -69,11 +71,17 @@ create table public.group_services (
   price_per_seat_usd numeric(10,2) not null check (price_per_seat_usd > 0),
   max_seats int not null check (max_seats > 0),
   billing_day int not null,
-  -- S3 key of the payment QR: service-qrs/{group_id}/{uuid}.{ext}
+  -- Object key of the payment QR in R2: qrs/{group_id}/{id}/{uuid}.{ext}
   qr_image_path text,
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
-  constraint group_services_billing_day_range check (billing_day between 1 and 28)
+  constraint group_services_billing_day_range check (billing_day between 1 and 28),
+  -- The key must sit under this very service, so a row can never point at another service's QR.
+  -- The app uploads to the final key before the row exists (create_group_service takes the id).
+  constraint group_services_qr_path_layout check (
+    qr_image_path is null
+    or qr_image_path ~ ('^qrs/' || group_id::text || '/' || id::text || '/[^/]+$')
+  )
 );
 create index group_services_group_id_idx on public.group_services (group_id);
 
@@ -133,7 +141,7 @@ create table public.payment_records (
   amount_bob numeric(12,2) not null,
   rate_date date,
   status public.payment_status not null default 'PENDING',
-  -- S3 key of the receipt: payment-receipts/{group_id}/{service_id}/{user_id}/{record_id}-{uuid}.{ext}
+  -- Object key of the receipt in R2: receipts/{group_id}/{payment_record_id}/{user_id}/{uuid}.{ext}
   receipt_path text,
   submitted_at timestamptz,
   reviewed_by text references auth."user"(id) on delete set null,
@@ -315,8 +323,8 @@ create trigger enforce_seat_limit
 -- Everything is allowed without an end user: migrations (auth.uid() is null) and service_role
 -- requests. A service_role request does NOT have a null auth.uid() on Amplify (the data API sets
 -- a placeholder subject), so the role claim is checked as well.
--- The receipt prefix is payment-receipts/{group_id}/{service_id}/{user_id}/ and the file name has
--- no further slash. The app builds the key the same way before uploading to S3.
+-- The receipt prefix is receipts/{group_id}/{payment_record_id}/{user_id}/ and the file name has
+-- no further slash. The app builds the key the same way before uploading to R2.
 create function public.enforce_payment_transition()
 returns trigger
 language plpgsql security definer set search_path = ''
@@ -325,7 +333,6 @@ declare
   v_uid text := (select auth.uid());
   v_sub_user text;
   v_sub_status public.subscription_status;
-  v_service_id uuid;
   v_group_id uuid;
   v_prefix text;
   v_reason text;
@@ -336,8 +343,8 @@ begin
     return new;
   end if;
 
-  select ss.user_id, ss.status, ss.service_id, gs.group_id
-    into v_sub_user, v_sub_status, v_service_id, v_group_id
+  select ss.user_id, ss.status, gs.group_id
+    into v_sub_user, v_sub_status, v_group_id
   from public.service_subscriptions ss
   join public.group_services gs on gs.id = ss.service_id
   where ss.id = old.subscription_id;
@@ -401,7 +408,7 @@ begin
      and old.status in ('PENDING', 'REJECTED')
      and new.status = 'UNDER_REVIEW'
   then
-    v_prefix := 'payment-receipts/' || v_group_id::text || '/' || v_service_id::text || '/' || v_uid || '/';
+    v_prefix := 'receipts/' || v_group_id::text || '/' || old.id::text || '/' || v_uid || '/';
 
     if new.receipt_path is null
        or left(new.receipt_path, length(v_prefix)) <> v_prefix
@@ -801,8 +808,12 @@ $$;
 
 -- Creates a service and, when any credential is provided, its credentials row, in one
 -- transaction. SECURITY INVOKER: the caller's RLS policies decide whether it is allowed.
+-- The caller generates p_service_id so that the QR can be uploaded to its final key
+-- (qrs/{group_id}/{service_id}/...) before this call. An id that already exists is rejected
+-- with SERVICE_ID_TAKEN (also when RLS hides the existing row from the caller).
 create function public.create_group_service(
   p_group_id uuid,
+  p_service_id uuid,
   p_name text,
   p_price_per_seat_usd numeric,
   p_max_seats int,
@@ -819,12 +830,20 @@ as $$
 declare
   v_service_id uuid;
 begin
-  insert into public.group_services
-    (group_id, name, price_per_seat_usd, max_seats, billing_day, qr_image_path)
-  values
-    (p_group_id, p_name, p_price_per_seat_usd, p_max_seats, p_billing_day,
-     nullif(btrim(p_qr_image_path), ''))
-  returning id into v_service_id;
+  if p_service_id is null then
+    raise exception 'INVALID_SERVICE_ID' using errcode = 'P0001';
+  end if;
+
+  begin
+    insert into public.group_services
+      (id, group_id, name, price_per_seat_usd, max_seats, billing_day, qr_image_path)
+    values
+      (p_service_id, p_group_id, p_name, p_price_per_seat_usd, p_max_seats, p_billing_day,
+       nullif(btrim(p_qr_image_path), ''))
+    returning id into v_service_id;
+  exception when unique_violation then
+    raise exception 'SERVICE_ID_TAKEN' using errcode = 'P0001';
+  end;
 
   if coalesce(btrim(p_account_email), '') <> ''
      or coalesce(p_account_password, '') <> ''
@@ -1071,7 +1090,7 @@ revoke all on function
   public.ensure_profile(),
   public.get_group_by_invite(text),
   public.join_group_by_invite(text),
-  public.create_group_service(uuid, text, numeric, int, int, text, text, text, text, text),
+  public.create_group_service(uuid, uuid, text, numeric, int, int, text, text, text, text, text),
   public.cancel_service_subscription(uuid),
   public.get_service_seat_counts(uuid),
   public.generate_billing_records(date, numeric, date),
@@ -1098,7 +1117,7 @@ grant execute on function public.get_group_by_invite(text) to anon, authenticate
 grant execute on function
   public.ensure_profile(),
   public.join_group_by_invite(text),
-  public.create_group_service(uuid, text, numeric, int, int, text, text, text, text, text),
+  public.create_group_service(uuid, uuid, text, numeric, int, int, text, text, text, text, text),
   public.cancel_service_subscription(uuid),
   public.get_service_seat_counts(uuid),
   public.get_my_dashboard_summary()
