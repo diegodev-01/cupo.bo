@@ -83,8 +83,9 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/register") ||
     pathname.startsWith("/auth");
 
-  // Invite pages are public: they preview the group and send guests to login on join.
-  const isPublicRoute = pathname.startsWith("/join/");
+  // The landing page and invite pages are public. Invites preview the group and send guests
+  // to login on join.
+  const isPublicRoute = pathname === "/" || pathname.startsWith("/join/");
 
   let response = NextResponse.next({ request });
 

@@ -6,10 +6,30 @@ import "./globals.css";
 
 const defaultUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
+const siteTitle = "Cupo.bo · Comparte suscripciones en grupo";
+const siteDescription =
+  "Organiza Netflix, Spotify, YouTube Premium y otros servicios en grupo. Paga tu parte en bolivianos con QR bancario, al tipo de cambio oficial del BCB.";
+
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),
-  title: "Next.js and Supabase Starter Kit",
-  description: "The fastest way to build apps with Next.js and Supabase",
+  title: {
+    template: "%s · Cupo.bo",
+    default: siteTitle,
+  },
+  description: siteDescription,
+  openGraph: {
+    type: "website",
+    siteName: "Cupo.bo",
+    locale: "es_BO",
+    title: siteTitle,
+    description: siteDescription,
+    url: "/",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: siteTitle,
+    description: siteDescription,
+  },
 };
 
 const geistSans = Geist({
@@ -24,7 +44,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="es" suppressHydrationWarning>
       <body className={`${geistSans.className} antialiased`}>
         <ThemeProvider
           attribute="class"
