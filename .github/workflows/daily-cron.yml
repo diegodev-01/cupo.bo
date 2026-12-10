@@ -1,0 +1,44 @@
+# Daily jobs of cupo.bo: refresh the USD->BOB exchange rate, then generate the billing records.
+# The app exposes both as authenticated GET routes (see lib/cron.ts); this workflow is the scheduler.
+#
+# Setup (repository settings > Secrets and variables > Actions):
+#   - secret   CRON_SECRET  same value as the CRON_SECRET of the deployed app
+#   - variable APP_URL      public URL of the app, no trailing slash (e.g. https://cupo.bo)
+#
+# Notes:
+#   - GitHub may delay scheduled runs (often by several minutes at busy hours) or skip one.
+#     Billing catches up on missed days, so a late or skipped run is recovered by the next one.
+#   - GitHub disables scheduled workflows after 60 days without repository activity. Push a
+#     commit or re-enable the workflow in the Actions tab when that happens.
+#   - Run it by hand from the Actions tab (workflow_dispatch) to test the setup.
+name: Daily cron
+
+on:
+  schedule:
+    # 04:30 UTC = 00:30 in La Paz (UTC-4, no daylight saving time).
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  daily:
+    name: Exchange rate and billing cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The job only calls the app over HTTPS: it needs no access to the repository.
+    permissions: {}
+    concurrency: daily-cron
+    steps:
+      - name: Refresh the exchange rate
+        run: |
+          curl --fail-with-body --retry 3 --retry-delay 30 --max-time 60 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.APP_URL }}/api/cron/exchange-rate"
+
+      # Runs even when the rate refresh failed: the billing route fetches or reuses a rate on
+      # its own and refuses to run only when it has nothing better than the hard fallback.
+      - name: Generate billing records
+        if: always()
+        run: |
+          curl --fail-with-body --retry 3 --retry-delay 30 --max-time 60 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.APP_URL }}/api/cron/billing-cycle"
