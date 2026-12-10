@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { logError, text } from "@/lib/action-utils";
+import { requireUser } from "@/lib/auth";
 import { isValidInviteCode, type ActionState } from "@/lib/groups";
 import {
   checkQrFile,
@@ -12,33 +13,6 @@ import {
 } from "@/lib/validation";
 
 const QR_BUCKET = "service-qrs";
-
-async function requireUser(nextPath?: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    redirect(
-      `/auth/login${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ""}`,
-    );
-  }
-  return { supabase, user };
-}
-
-function text(formData: FormData, key: string) {
-  const v = formData.get(key);
-  return typeof v === "string" ? v : "";
-}
-
-// Logs only code and message. `details` is skipped on purpose: for constraint errors it
-// contains the failing row, which can include credentials.
-function logError(
-  scope: string,
-  error: { code?: string; message?: string } | null | undefined,
-) {
-  console.error(scope, { code: error?.code, message: error?.message });
-}
 
 // 1. Crear un nuevo grupo (el trigger en BD asigna al creador como LEADER)
 export async function createGroupAction(

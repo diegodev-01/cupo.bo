@@ -10,8 +10,12 @@ export const MAX_PRICE_USD = 1000;
 export const MAX_SEATS = 50;
 export const BILLING_DAY_MAX = 28;
 
-export const MAX_QR_BYTES = 5 * 1024 * 1024;
-export const QR_ACCEPT = "image/png,image/jpeg,image/webp";
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
+export const MAX_QR_BYTES = MAX_IMAGE_BYTES;
+export const QR_ACCEPT = IMAGE_ACCEPT;
+
+export const REJECTION_REASON_MAX = 300;
 
 export const FIELD_MAX = {
   accountEmail: 254,
@@ -138,13 +142,14 @@ export function parseServiceInput(
   };
 }
 
-export type QrImageType = {
+export type ImageType = {
   mime: "image/png" | "image/jpeg" | "image/webp";
   ext: "png" | "jpg" | "webp";
 };
+export type QrImageType = ImageType;
 
 /** Detects the real image type from the first bytes (the declared file.type is client-controlled). */
-export function detectQrImageType(head: Uint8Array): QrImageType | null {
+export function detectImageType(head: Uint8Array): ImageType | null {
   const at = (i: number) => head[i];
   if (
     head.length >= 8 &&
@@ -180,17 +185,41 @@ export function detectQrImageType(head: Uint8Array): QrImageType | null {
 }
 
 /**
- * Checks size and real type of a QR file. Returns an error message or the detected type.
+ * Checks size and real type of an uploaded image (png, jpeg or webp, up to 5 MB). Returns an
+ * error message or the detected type. `subject` names the file in the messages, e.g. "El QR".
  * Works in the browser and on the server (File/Blob.slice + arrayBuffer).
  */
-export async function checkQrFile(
+export async function checkImageFile(
   file: File,
-): Promise<{ error: string } | { type: QrImageType }> {
-  if (file.size > MAX_QR_BYTES) return { error: "El QR no puede superar 5 MB." };
+  subject = "El archivo",
+): Promise<{ error: string } | { type: ImageType }> {
+  if (file.size > MAX_IMAGE_BYTES) {
+    return { error: `${subject} no puede superar 5 MB.` };
+  }
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  const type = detectQrImageType(head);
+  const type = detectImageType(head);
   if (!type || (file.type && file.type !== type.mime)) {
-    return { error: "El QR debe ser una imagen PNG, JPG o WebP válida." };
+    return { error: `${subject} debe ser una imagen PNG, JPG o WebP válida.` };
   }
   return { type };
+}
+
+export const detectQrImageType = detectImageType;
+
+/** QR wrapper kept for the service form and action. */
+export function checkQrFile(file: File) {
+  return checkImageFile(file, "El QR");
+}
+
+/** Validates the reason a leader gives when rejecting a receipt (1..300 chars after trim). */
+export function parseRejectionReason(
+  raw: string | undefined,
+): { error: string } | { reason: string } {
+  const reason = (raw ?? "").trim();
+  if (reason.length < 1 || reason.length > REJECTION_REASON_MAX) {
+    return {
+      error: `Indica el motivo del rechazo (hasta ${REJECTION_REASON_MAX} caracteres).`,
+    };
+  }
+  return { reason };
 }
