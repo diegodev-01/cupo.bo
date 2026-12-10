@@ -15,7 +15,7 @@ import {
 import { DataLoadError, loadLeaderData } from "@/lib/billing/queries";
 import { getLaPazDate } from "@/lib/fx/exchange-rate";
 import { getSiteOrigin } from "@/lib/site";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/backend/server";
 
 function Section({
   id,

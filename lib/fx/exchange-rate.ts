@@ -1,6 +1,5 @@
 import "server-only";
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { getAdminClient } from "@/lib/supabase/admin";
+import { getAdminClient, type AdminClient } from "@/lib/backend/admin";
 
 export type FxRate = {
   rate: number;
@@ -98,7 +97,7 @@ function validRow(row: RateRow | null): RateRow | null {
 }
 
 async function readRateForDate(
-  admin: SupabaseClient,
+  admin: AdminClient,
   rateDate: string,
 ): Promise<RateRow | null> {
   const { data, error } = await admin
@@ -118,7 +117,7 @@ async function readRateForDate(
   return validRow(data);
 }
 
-async function readLatestRate(admin: SupabaseClient): Promise<RateRow | null> {
+async function readLatestRate(admin: AdminClient): Promise<RateRow | null> {
   const { data, error } = await admin
     .from("exchange_rates")
     .select(RATE_COLUMNS)
@@ -145,7 +144,7 @@ async function readLatestRate(admin: SupabaseClient): Promise<RateRow | null> {
  * RETRY_AFTER_MS with a single conditional UPDATE, which is atomic as well.
  */
 async function claimToday(
-  admin: SupabaseClient,
+  admin: AdminClient,
   today: string,
 ): Promise<boolean> {
   const { data: inserted, error: insertError } = await admin
@@ -217,7 +216,7 @@ function hardCodedFallback(today: string): FxRate {
 }
 
 async function latestOrFallback(
-  admin: SupabaseClient,
+  admin: AdminClient,
   today: string,
 ): Promise<FxRate> {
   const latest = await readLatestRate(admin);
@@ -237,7 +236,7 @@ async function latestOrFallback(
 export async function getTodayExchangeRate(): Promise<FxRate> {
   const today = getLaPazDate();
 
-  let admin: SupabaseClient;
+  let admin: AdminClient;
   try {
     admin = getAdminClient();
   } catch (err) {

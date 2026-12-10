@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { DataLoadError, loadMemberData } from "@/lib/billing/queries";
 import { formatRateDate } from "@/lib/fx/format";
 import { getLaPazDate } from "@/lib/fx/exchange-rate";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/backend/server";
 
 function Section({
   id,

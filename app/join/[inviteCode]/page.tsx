@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { getGroupByInvite, isValidInviteCode } from "@/lib/groups";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getUser } from "@/lib/backend/server";
 
 async function JoinCard({
   params,
@@ -28,10 +28,8 @@ async function JoinCard({
   const group = await getGroupByInvite(inviteCode);
   if (!group) notFound();
 
+  const user = await getUser();
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
 
   let isMember = false;
   if (user) {

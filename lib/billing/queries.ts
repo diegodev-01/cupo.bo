@@ -1,6 +1,6 @@
 import "server-only";
 import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
-import type { createClient } from "@/lib/supabase/server";
+import type { createClient } from "@/lib/backend/server";
 import { signUrls } from "@/lib/storage";
 import { currentPeriodStart } from "@/lib/billing/format";
 import type {

@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { logError } from "@/lib/action-utils";
 import { verifyCronRequest } from "@/lib/cron";
 import { getLaPazDate, getTodayExchangeRate } from "@/lib/fx/exchange-rate";
-import { getAdminClient } from "@/lib/supabase/admin";
+import { getAdminClient } from "@/lib/backend/admin";
 
 // verifyCronRequest reads request.headers, which keeps this handler dynamic under Cache
 // Components: it is never prerendered or cached.

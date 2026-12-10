@@ -2,13 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { logError } from "@/lib/action-utils";
-import { requireUser } from "@/lib/auth";
 import type { ActionState } from "@/lib/groups";
-import { getAdminClient } from "@/lib/supabase/admin";
-import type { createClient } from "@/lib/supabase/server";
+import { ensureProfile, requireUser } from "@/lib/auth";
+import type { createClient } from "@/lib/backend/server";
+import {
+  putObject,
+  receiptFolder,
+  receiptObjectKey,
+  removeObjects,
+} from "@/lib/storage";
 import { checkImageFile, isUuid, parseRejectionReason } from "@/lib/validation";
-
-const RECEIPT_BUCKET = "payment-receipts";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 type DbError = { code?: string; message?: string } | null | undefined;
@@ -135,17 +138,22 @@ async function loadRecordContext(
   };
 }
 
-// Members have no DELETE policy on payment-receipts (a receipt is evidence of payment), so
-// obsolete uploads are removed here with the service role. The service role bypasses RLS,
-// hence the path is checked against the caller's own folder first:
-// {group_id}/{service_id}/{user_id}/{file}, with the ids taken from the verified record.
+// Members cannot delete receipts (a receipt is evidence of payment), so obsolete uploads are
+// removed here with the app's own storage credentials, which are not subject to RLS. Hence the
+// key is checked against the caller's own folder first:
+// payment-receipts/{group_id}/{service_id}/{user_id}/{file}, with the ids taken from the
+// verified record.
 function isOwnReceiptPath(
   path: string,
   ctx: RecordContext,
   userId: string,
 ): boolean {
   if (ctx.ownerId !== userId) return false;
-  const prefix = `${ctx.groupId}/${ctx.serviceId}/${userId}/`;
+  const prefix = receiptFolder({
+    groupId: ctx.groupId,
+    serviceId: ctx.serviceId,
+    userId,
+  });
   if (!path.startsWith(prefix)) return false;
   const file = path.slice(prefix.length);
   return file.length > 0 && !file.includes("/") && !file.includes("..");
@@ -162,10 +170,8 @@ async function removeOwnReceipt(
     return;
   }
   try {
-    const { data, error } = await getAdminClient()
-      .storage.from(RECEIPT_BUCKET)
-      .remove([path]);
-    if (error || !data?.length) logError(scope, error);
+    const { removed, error } = await removeObjects([path]);
+    if (error || !removed) logError(scope, error);
   } catch (err) {
     // Missing server configuration: the orphan stays in the bucket, the action still ends.
     console.error(scope, {
@@ -184,6 +190,13 @@ export async function subscribeToServiceAction(
 
   const service = await getServiceGroupId(supabase, serviceId);
   if ("error" in service) return { error: service.error };
+
+  // service_subscriptions.user_id references profiles: make sure the row exists.
+  if (!(await ensureProfile(supabase))) {
+    return {
+      error: "No se pudo completar la suscripción. Inténtalo de nuevo.",
+    };
+  }
 
   const { error } = await supabase
     .from("service_subscriptions")
@@ -280,13 +293,21 @@ export async function submitPaymentReceiptAction(
   const checked = await checkImageFile(file, "El comprobante");
   if ("error" in checked) return { error: checked.error };
 
-  const receiptPath = `${ctx.groupId}/${ctx.serviceId}/${user.id}/${ctx.id}-${crypto.randomUUID()}.${checked.type.ext}`;
-  const { error: uploadError } = await supabase.storage
-    .from(RECEIPT_BUCKET)
-    .upload(receiptPath, file, {
-      contentType: checked.type.mime,
-      upsert: false,
-    });
+  const receiptPath = receiptObjectKey(
+    {
+      groupId: ctx.groupId,
+      serviceId: ctx.serviceId,
+      userId: user.id,
+      recordId: ctx.id,
+    },
+    crypto.randomUUID(),
+    checked.type.ext,
+  );
+  const { error: uploadError } = await putObject(
+    receiptPath,
+    file,
+    checked.type.mime,
+  );
   if (uploadError) {
     logError("submitPaymentReceiptAction: upload failed", uploadError);
     return { error: "No se pudo subir el comprobante. Inténtalo de nuevo." };

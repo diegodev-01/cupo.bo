@@ -9,7 +9,7 @@ function safeEqual(a: string, b: string) {
 }
 
 /**
- * Checks `Authorization: Bearer ${CRON_SECRET}` (what Vercel Cron sends). Returns a 401
+ * Checks `Authorization: Bearer ${CRON_SECRET}` (what the GitHub Actions cron workflow sends). Returns a 401
  * Response to send back, or null when the request is authorized. Reading the request
  * headers also keeps the calling route handler dynamic under Cache Components.
  */

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getUser } from "@/lib/backend/server";
 import {
   LeaderGroupCard,
   MemberGroupCard,
@@ -37,11 +37,10 @@ function toGroup(row: SummaryRow): DashboardGroup {
 
 /** Both group sections of the dashboard, from a single get_my_dashboard_summary() call. */
 export async function DashboardSummary() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getUser();
   if (!user) redirect("/auth/login?next=/dashboard");
+
+  const supabase = await createClient();
 
   const { data, error } = await supabase.rpc("get_my_dashboard_summary");
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { createClient } from "@/lib/backend/client";
+import { authErrorMessage } from "@/lib/backend/errors";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -17,11 +18,15 @@ import { FcGoogle } from "react-icons/fc";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+// Same minimum as backend.auth.emailAndPassword.minPasswordLength in amplify.jsonc.
+const MIN_PASSWORD_LENGTH = 8;
+
 export function SignUpForm({
   className,
   next = "/dashboard",
   ...props
 }: React.ComponentPropsWithoutRef<"div"> & { next?: string }) {
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeatPassword, setRepeatPassword] = useState("");
@@ -30,63 +35,84 @@ export function SignUpForm({
   const router = useRouter();
 
   const handleGoogleSignUp = async () => {
-    const supabase = createClient();
+    const backend = createClient();
     setIsLoading(true);
     setError(null);
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    // Google creates the account on first sign-in, so this is the same call as the login.
+    const { data, error } = await backend.auth.signIn.social({
       provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
-      },
+      callbackURL: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
     });
-    if (error) {
-      setError(error.message);
+    if (error || !data?.url) {
+      setError(authErrorMessage(error));
       setIsLoading(false);
+      return;
     }
+    window.location.assign(data.url);
   };
 
   const handleSignUp = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const supabase = createClient();
+    const backend = createClient();
     setIsLoading(true);
     setError(null);
 
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(
+        `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      );
+      setIsLoading(false);
+      return;
+    }
     if (password !== repeatPassword) {
-      setError("Passwords do not match");
+      setError("Las contraseñas no coinciden.");
       setIsLoading(false);
       return;
     }
 
-    try {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
-        },
-      });
-      if (error) throw error;
-      router.push("/auth/sign-up-success");
-    } catch (error: unknown) {
-      setError(error instanceof Error ? error.message : "An error occurred");
-    } finally {
+    // The emailed verification link verifies the address and then opens the callback URL
+    // (it does not sign the user in), so it lands on the login page.
+    const { error } = await backend.auth.signUp.email({
+      email,
+      password,
+      name: name.trim() || undefined,
+      callbackURL: `${window.location.origin}/auth/login?next=${encodeURIComponent(next)}&notice=verified`,
+    });
+    if (error) {
+      setError(authErrorMessage(error));
       setIsLoading(false);
+      return;
     }
+    router.push("/auth/sign-up-success");
   };
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
-          <CardTitle className="text-2xl">Sign up</CardTitle>
-          <CardDescription>Create a new account</CardDescription>
+          <CardTitle className="text-2xl">Crear cuenta</CardTitle>
+          <CardDescription>
+            Te enviaremos un correo para verificar tu cuenta
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSignUp}>
             <div className="flex flex-col gap-6">
               <div className="grid gap-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="name">Nombre</Label>
+                <Input
+                  id="name"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Tu nombre"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="email">Correo</Label>
                 <Input
                   id="email"
                   type="email"
@@ -97,37 +123,39 @@ export function SignUpForm({
                 />
               </div>
               <div className="grid gap-2">
-                <div className="flex items-center">
-                  <Label htmlFor="password">Password</Label>
-                </div>
+                <Label htmlFor="password">Contraseña</Label>
                 <Input
                   id="password"
                   type="password"
+                  autoComplete="new-password"
+                  minLength={MIN_PASSWORD_LENGTH}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
               <div className="grid gap-2">
-                <div className="flex items-center">
-                  <Label htmlFor="repeat-password">Repeat Password</Label>
-                </div>
+                <Label htmlFor="repeat-password">Repetir contraseña</Label>
                 <Input
                   id="repeat-password"
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={repeatPassword}
                   onChange={(e) => setRepeatPassword(e.target.value)}
                 />
               </div>
-              {error && <p className="text-sm text-red-500">{error}</p>}
+              {error && (
+                <p role="alert" className="text-sm text-red-500">
+                  {error}
+                </p>
+              )}
               <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? "Creating an account..." : "Sign up"}
+                {isLoading ? "Creando la cuenta..." : "Crear cuenta"}
               </Button>
             </div>
             <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
-              <div className="h-px flex-1 bg-border" />
-              or
+              <div className="h-px flex-1 bg-border" />o
               <div className="h-px flex-1 bg-border" />
             </div>
             <Button
@@ -138,15 +166,15 @@ export function SignUpForm({
               onClick={handleGoogleSignUp}
             >
               <FcGoogle className="size-5" />
-              Continue with Google
+              Continuar con Google
             </Button>
             <div className="mt-4 text-center text-sm">
-              Already have an account?{" "}
+              ¿Ya tienes una cuenta?{" "}
               <Link
                 href={`/auth/login?next=${encodeURIComponent(next)}`}
                 className="underline underline-offset-4"
               >
-                Login
+                Iniciar sesión
               </Link>
             </div>
           </form>
