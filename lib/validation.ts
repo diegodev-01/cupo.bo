@@ -110,6 +110,28 @@ export function parseServiceInput(
     };
   }
 
+  const credentials = parseCredentialInput(input);
+  if ("error" in credentials) return { error: credentials.error };
+
+  return {
+    values: { name, priceUsd, maxSeats, billingDay, ...credentials.values },
+  };
+}
+
+export type CredentialInput = Pick<
+  ServiceInput,
+  "accountEmail" | "accountPassword" | "inviteLink" | "extraInstructions"
+>;
+
+export type CredentialValues = Pick<
+  ServiceValues,
+  "accountEmail" | "accountPassword" | "inviteLink" | "extraInstructions"
+>;
+
+/** Validates the credential fields. Empty values become null (they clear the stored value). */
+export function parseCredentialInput(
+  input: CredentialInput,
+): { error: string } | { values: CredentialValues } {
   const accountEmail = input.accountEmail.trim();
   const inviteLink = input.inviteLink.trim();
   const extraInstructions = input.extraInstructions.trim();
@@ -130,10 +152,6 @@ export function parseServiceInput(
 
   return {
     values: {
-      name,
-      priceUsd,
-      maxSeats,
-      billingDay,
       accountEmail: accountEmail || null,
       accountPassword: accountPassword || null,
       inviteLink: inviteLink || null,
