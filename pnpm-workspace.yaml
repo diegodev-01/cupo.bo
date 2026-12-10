@@ -1,0 +1,5 @@
+# Dependency install scripts that pnpm 11+ may run. The Amplify build installs the latest pnpm,
+# which fails with ERR_PNPM_IGNORED_BUILDS for any script that is not allowed here.
+# esbuild comes with @aws-amplifygen3/adapter-nextjs and needs its postinstall step.
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,83 @@
+// AWS Amplify (Gen 3) app configuration for cupo.bo.
+// Reference: https://docs.aws.amazon.com/amplify/latest/userguide/yml-specification-syntax.html
+// Keep this file free of trailing commas: `aws amplifygen3 local run` rejects them.
+{
+  // App name, unique per AWS account. Lowercase letters, digits, ".", "_" and "-" only.
+  "name": "cupo-bo",
+
+  // Build settings for the website. Amplify runs both commands in the cloud on Node 24,
+  // so Node >= 22 locally is enough.
+  "deploy": {
+    // pnpm is picked from pnpm-lock.yaml. The frozen lockfile makes the build reproducible.
+    "install": "pnpm install --frozen-lockfile",
+    // The Next.js adapter turns `next build` output into the Amplify deployment bundle.
+    "build": "npx @aws-amplifygen3/adapter-nextjs",
+    // Folder the adapter writes to. It is git-ignored.
+    "output_directory": ".amplify"
+  },
+
+  // The backend: PostgreSQL 17, auth (Better Auth) and the PostgREST-compatible data API.
+  // Tables, policies and functions live in ./migrations (fixed folder; `migrationsDir` is
+  // accepted but ignored). Every deployment applies new migration files, in name order.
+  // Database capacity and backup retention keep their defaults (1 capacity unit, 1 day).
+  "backend": {
+    // Auth settings. This object REPLACES the defaults as a whole, so keep
+    // emailAndPassword.enabled and appName in every auth block.
+    // Reference: https://docs.aws.amazon.com/amplify/latest/userguide/backend-auth-config.html
+    "auth": {
+      // Name shown in auth emails and on the sign-in page.
+      "appName": "cupo.bo",
+
+      // Origins allowed to call /auth and to receive sign-in redirects. A deployed backend
+      // already trusts its own environment URLs. This block (local run and the preview
+      // environment) also trusts the local dev server. Production overrides the block below.
+      "trustedOrigins": ["http://localhost:3000"],
+
+      "emailAndPassword": {
+        "enabled": true,
+        "minPasswordLength": 8,
+        // Users must open the emailed link before they can sign in. Sign-up returns no session.
+        "requireEmailVerification": true
+      },
+
+      "socialProviders": {
+        "google": {
+          // The OAuth client ID is public, so it is a plain value. Replace the placeholder
+          // with the ID of your Google OAuth client before the first deployment. Add
+          // <backend URL>/auth/callback/google as an authorized redirect URI in Google Cloud.
+          "clientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+          // Only a ${env:NAME} reference is allowed here, never the secret. Store the value
+          // per environment: aws amplifygen3 var set GOOGLE_CLIENT_SECRET --secret --scope BACKEND --env <env>
+          // Locally, put GOOGLE_CLIENT_SECRET=... in .secrets/client_secrets.env (git-ignored).
+          "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
+        }
+      }
+    }
+  },
+
+  // Per-environment settings. `preview` uses the root settings above.
+  "env": {
+    "production": {
+      "backend": {
+        // An environment-level auth block replaces the root block entirely, so it repeats
+        // the settings. The only difference is that the local dev server is not trusted.
+        // Add custom domains here as exact "https://..." entries when they exist.
+        "auth": {
+          "appName": "cupo.bo",
+          "emailAndPassword": {
+            "enabled": true,
+            "minPasswordLength": 8,
+            "requireEmailVerification": true
+          },
+          "socialProviders": {
+            "google": {
+              "clientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+              "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
+            }
+          }
+        }
+      }
+    },
+    "preview": {}
+  }
+}
