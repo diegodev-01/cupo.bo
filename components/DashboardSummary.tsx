@@ -40,9 +40,9 @@ export async function DashboardSummary() {
   const user = await getUser();
   if (!user) redirect("/auth/login?next=/dashboard");
 
-  const supabase = await createClient();
+  const db = await createClient();
 
-  const { data, error } = await supabase.rpc("get_my_dashboard_summary");
+  const { data, error } = await db.rpc("get_my_dashboard_summary");
 
   if (error) {
     console.error("dashboard: get_my_dashboard_summary failed", {

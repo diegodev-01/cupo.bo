@@ -43,13 +43,13 @@ export async function MemberGroupDashboard({
   groupName: string;
   userId: string;
 }) {
-  const supabase = await createClient();
+  const db = await createClient();
   // Request-time work starts after the cookies are read, so "today" is safe to compute.
   const today = getLaPazDate();
 
   let data: Awaited<ReturnType<typeof loadMemberData>>;
   try {
-    data = await loadMemberData(supabase, userId, groupId, today);
+    data = await loadMemberData(db, userId, groupId, today);
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (

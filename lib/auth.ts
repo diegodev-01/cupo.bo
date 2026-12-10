@@ -18,8 +18,8 @@ export async function requireUser(nextPath?: string) {
       `/auth/login${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ""}`,
     );
   }
-  const supabase = await createClient();
-  return { supabase, user };
+  const db = await createClient();
+  return { db, user };
 }
 
 /**
@@ -27,8 +27,8 @@ export async function requireUser(nextPath?: string) {
  * trigger on the users table, so the app calls this right after sign-in. Returns false when it
  * fails; the callers decide whether that matters.
  */
-export async function ensureProfile(supabase: ServerClient): Promise<boolean> {
-  const { error } = await supabase.rpc("ensure_profile");
+export async function ensureProfile(db: ServerClient): Promise<boolean> {
+  const { error } = await db.rpc("ensure_profile");
   if (error) {
     logError("ensureProfile: rpc failed", error);
     return false;

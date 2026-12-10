@@ -29,11 +29,11 @@ async function JoinCard({
   if (!group) notFound();
 
   const user = await getUser();
-  const supabase = await createClient();
+  const db = await createClient();
 
   let isMember = false;
   if (user) {
-    const { data: membership, error: membershipError } = await supabase
+    const { data: membership, error: membershipError } = await db
       .from("group_members")
       .select("role")
       .eq("group_id", group.id)

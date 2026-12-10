@@ -25,13 +25,13 @@ export async function createGroupAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
   const name = text(formData, "name").trim();
   const nameError = validateGroupName(name);
   if (nameError) return { error: nameError };
 
-  const { data: group, error } = await supabase
+  const { data: group, error } = await db
     .from("groups")
     .insert({ name, owner_id: user.id })
     .select("id")
@@ -51,9 +51,9 @@ export async function joinGroupAction(inviteCode: string) {
   const code = typeof inviteCode === "string" ? inviteCode.trim() : "";
   if (!isValidInviteCode(code)) notFound();
 
-  const { supabase } = await requireUser(`/join/${code}`);
+  const { db } = await requireUser(`/join/${code}`);
 
-  const { data: groupId, error } = await supabase.rpc("join_group_by_invite", {
+  const { data: groupId, error } = await db.rpc("join_group_by_invite", {
     p_invite_code: code,
   });
   if (error || !isUuid(groupId)) {
@@ -73,10 +73,10 @@ export async function createServiceAction(
 ): Promise<ActionState> {
   if (!isUuid(groupId)) return { error: "Grupo no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
   // Chequeo temprano en la app; la RLS es la barrera real.
-  const { data: membership, error: membershipError } = await supabase
+  const { data: membership, error: membershipError } = await db
     .from("group_members")
     .select("role")
     .eq("group_id", groupId)
@@ -113,7 +113,7 @@ export async function createServiceAction(
     const checked = await checkQrFile(qrFile);
     if ("error" in checked) return { error: checked.error };
 
-    const access = await authorizeQrUpload(supabase, user.id, {
+    const access = await authorizeQrUpload(db, user.id, {
       groupId,
       serviceId,
       existing: false,
@@ -127,7 +127,7 @@ export async function createServiceAction(
     qrUpload = { grant: access.grant, key: uploaded.key };
   }
 
-  const { error: rpcError } = await supabase.rpc("create_group_service", {
+  const { error: rpcError } = await db.rpc("create_group_service", {
     p_group_id: groupId,
     p_service_id: serviceId,
     p_name: values.name,
@@ -143,7 +143,7 @@ export async function createServiceAction(
 
   if (rpcError) {
     logError("createServiceAction: create_group_service failed", rpcError);
-    if (qrUpload) await discardQr(supabase, qrUpload.grant, qrUpload.key);
+    if (qrUpload) await discardQr(db, qrUpload.grant, qrUpload.key);
     return { error: "No se pudo crear el servicio. Inténtalo de nuevo." };
   }
 
@@ -151,19 +151,19 @@ export async function createServiceAction(
   return { ok: true };
 }
 
-type Supabase = Awaited<ReturnType<typeof requireUser>>["supabase"];
+type Db = Awaited<ReturnType<typeof requireUser>>["db"];
 
 // Loads a service (RLS: only visible to members of its group) and checks that the user
 // leads its group. The RLS policies remain the real barrier.
 async function loadServiceAsLeader(
-  supabase: Supabase,
+  db: Db,
   userId: string,
   serviceId: string,
 ): Promise<
   | { error: string }
   | { service: { id: string; group_id: string; qr_image_path: string | null } }
 > {
-  const { data: service, error } = await supabase
+  const { data: service, error } = await db
     .from("group_services")
     .select("id, group_id, qr_image_path")
     .eq("id", serviceId)
@@ -174,7 +174,7 @@ async function loadServiceAsLeader(
   }
   if (!service) return { error: "Servicio no encontrado." };
 
-  const { data: membership, error: membershipError } = await supabase
+  const { data: membership, error: membershipError } = await db
     .from("group_members")
     .select("role")
     .eq("group_id", service.group_id)
@@ -208,9 +208,9 @@ export async function updateServiceAction(
 ): Promise<ActionState> {
   if (!isUuid(serviceId)) return { error: "Servicio no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
-  const loaded = await loadServiceAsLeader(supabase, user.id, serviceId);
+  const loaded = await loadServiceAsLeader(db, user.id, serviceId);
   if ("error" in loaded) return { error: loaded.error };
   const { service } = loaded;
 
@@ -231,7 +231,7 @@ export async function updateServiceAction(
   if ("error" in isActive) return { error: isActive.error };
 
   // Never allow fewer seats than people already subscribed.
-  const { count: activeSeats, error: countError } = await supabase
+  const { count: activeSeats, error: countError } = await db
     .from("service_subscriptions")
     .select("id", { count: "exact", head: true })
     .eq("service_id", serviceId)
@@ -253,7 +253,7 @@ export async function updateServiceAction(
     const checked = await checkQrFile(qrFile);
     if ("error" in checked) return { error: checked.error };
 
-    const access = await authorizeQrUpload(supabase, user.id, {
+    const access = await authorizeQrUpload(db, user.id, {
       groupId: service.group_id,
       serviceId,
       existing: true,
@@ -276,7 +276,7 @@ export async function updateServiceAction(
   if (isActive.value !== undefined) changes.is_active = isActive.value;
   if (qrUpload) changes.qr_image_path = qrUpload.key;
 
-  const { data: updated, error: updateError } = await supabase
+  const { data: updated, error: updateError } = await db
     .from("group_services")
     .update(changes)
     .eq("id", serviceId)
@@ -284,13 +284,13 @@ export async function updateServiceAction(
 
   if (updateError || !updated?.length) {
     logError("updateServiceAction: update failed", updateError);
-    if (qrUpload) await discardQr(supabase, qrUpload.grant, qrUpload.key);
+    if (qrUpload) await discardQr(db, qrUpload.grant, qrUpload.key);
     return { error: "No se pudo actualizar el servicio. Inténtalo de nuevo." };
   }
 
   // The replaced QR is deleted only once the row points at the new one.
   if (qrUpload && service.qr_image_path && service.qr_image_path !== qrUpload.key) {
-    await discardQr(supabase, qrUpload.grant, service.qr_image_path);
+    await discardQr(db, qrUpload.grant, service.qr_image_path);
   }
 
   revalidatePath(`/dashboard/groups/${service.group_id}`);
@@ -305,9 +305,9 @@ export async function upsertCredentialsAction(
 ): Promise<ActionState> {
   if (!isUuid(serviceId)) return { error: "Servicio no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
-  const loaded = await loadServiceAsLeader(supabase, user.id, serviceId);
+  const loaded = await loadServiceAsLeader(db, user.id, serviceId);
   if ("error" in loaded) return { error: loaded.error };
 
   const parsed = parseCredentialInput({
@@ -319,7 +319,7 @@ export async function upsertCredentialsAction(
   if ("error" in parsed) return { error: parsed.error };
   const values = parsed.values;
 
-  const { error } = await supabase.from("service_credentials").upsert(
+  const { error } = await db.from("service_credentials").upsert(
     {
       service_id: serviceId,
       account_email: values.accountEmail,

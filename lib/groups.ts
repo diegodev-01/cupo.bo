@@ -21,8 +21,8 @@ export async function getGroupByInvite(
   code: string,
 ): Promise<GroupInvite | null> {
   if (!isValidInviteCode(code)) return null;
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("get_group_by_invite", {
+  const db = await createClient();
+  const { data, error } = await db.rpc("get_group_by_invite", {
     p_invite_code: code,
   });
   if (error) {

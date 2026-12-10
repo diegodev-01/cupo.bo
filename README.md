@@ -1,110 +1,71 @@
-<a href="https://demo-nextjs-with-supabase.vercel.app/">
-  <img alt="Next.js and Supabase Starter Kit - the fastest way to build apps with Next.js and Supabase" src="https://demo-nextjs-with-supabase.vercel.app/opengraph-image.png">
-  <h1 align="center">Next.js and Supabase Starter Kit</h1>
-</a>
+# cupo.bo
 
-<p align="center">
- The fastest way to build apps with Next.js and Supabase
-</p>
+Split shared subscriptions (streaming, AI, storage) in Bolivia. A group **leader** publishes a service with its price per seat in USD and a bank QR. **Members** subscribe, pay from their bank app and upload the receipt. The leader approves or rejects it, and an approved member sees the account credentials. The app records, validates and unlocks; it never holds money. The UI is in Spanish.
 
-<p align="center">
-  <a href="#features"><strong>Features</strong></a> ·
-  <a href="#demo"><strong>Demo</strong></a> ·
-  <a href="#deploy-to-vercel"><strong>Deploy to Vercel</strong></a> ·
-  <a href="#clone-and-run-locally"><strong>Clone and run locally</strong></a> ·
-  <a href="#feedback-and-issues"><strong>Feedback and issues</strong></a>
-  <a href="#more-supabase-examples"><strong>More Examples</strong></a>
-</p>
-<br/>
+- Product plan, roadmap and user stories: [`planning.md`](./planning.md)
+- Technical design (schema, RLS, storage, crons, diagrams): [`docs/architecture.md`](./docs/architecture.md)
+- Branches and commits: [`docs/git-workflow.md`](./docs/git-workflow.md)
 
-## Features
+## Stack
 
-- Works across the entire [Next.js](https://nextjs.org) stack
-  - App Router
-  - Pages Router
-  - Proxy
-  - Client
-  - Server
-  - It just works!
-- supabase-ssr. A package to configure Supabase Auth to use cookies
-- Password-based authentication block installed via the [Supabase UI Library](https://supabase.com/ui/docs/nextjs/password-based-auth)
-- Styling with [Tailwind CSS](https://tailwindcss.com)
-- Components with [shadcn/ui](https://ui.shadcn.com/)
-- Optional deployment with [Supabase Vercel Integration and Vercel deploy](#deploy-your-own)
-  - Environment variables automatically assigned to Vercel project
+| Area | Technology |
+| --- | --- |
+| App | Next.js 16.5 (App Router, Cache Components), React 19, Tailwind CSS, shadcn/ui, pnpm |
+| Hosting, database, auth | AWS Amplify Gen 3: PostgreSQL 17 with RLS behind a PostgREST-compatible data API, Better Auth (email and password, Google) |
+| Files (QR codes, receipts) | Cloudflare R2 (S3-compatible), private bucket, server-side access only |
+| Daily jobs | GitHub Actions calling `/api/cron/*` |
 
-## Demo
+The schema, RLS policies, triggers and RPCs live in one migration, [`migrations/20261210000000_initial_schema.sql`](./migrations/20261210000000_initial_schema.sql).
 
-You can view a fully working demo at [demo-nextjs-with-supabase.vercel.app](https://demo-nextjs-with-supabase.vercel.app/).
+## How files are protected
 
-## Deploy to Vercel
+R2 has no per-user permissions, so access is decided in the app (`lib/storage/access.ts`) and the bucket stays private (no public `r2.dev` access, no custom public domain).
 
-Vercel deployment will guide you through creating a Supabase account and project.
+- The server reads the owning database row through the signed-in user's RLS client before it uploads, signs or deletes anything.
+- Uploads go through a Server Action (`PutObject`) after a size and magic-byte check. The browser never receives R2 credentials or an upload URL.
+- Reads use presigned GET URLs that last 10 minutes, created only for keys that match a row the user can read.
+- Keys: `qrs/<groupId>/<serviceId>/<uuid>.<ext>` and `receipts/<groupId>/<paymentRecordId>/<userId>/<uuid>.<ext>`. The database checks both layouts.
 
-After installation of the Supabase integration, all relevant environment variables will be assigned to the project so the deployment is fully functioning.
+## Run locally
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&project-name=nextjs-with-supabase&repository-name=nextjs-with-supabase&demo-title=nextjs-with-supabase&demo-description=This+starter+configures+Supabase+Auth+to+use+cookies%2C+making+the+user%27s+session+available+throughout+the+entire+Next.js+app+-+Client+Components%2C+Server+Components%2C+Route+Handlers%2C+Server+Actions+and+Middleware.&demo-url=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2F&external-id=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&demo-image=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2Fopengraph-image.png)
+Requirements: Node 24 (22 or later works), pnpm, Docker, the AWS CLI with the `amplifygen3` commands.
 
-The above will also clone the Starter kit to your GitHub, you can clone that locally and develop locally.
+1. Install dependencies: `pnpm install`.
+2. Copy `.env.example` to `.env.local` and fill it in (each variable says where its value comes from).
+3. Start the local backend (PostgreSQL, auth, a mail catcher) and the dev server: `aws amplifygen3 local run`. It applies `migrations/` and passes `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` to the dev server. Stop it with `aws amplifygen3 local stop`. Sign-up emails arrive in the local mail catcher (Mailpit).
+4. Storage: use a real R2 bucket, or point `R2_ENDPOINT` at any local S3-compatible server such as MinIO (it switches the client to path-style addressing). Without storage the app still works, but QR codes and receipt images are not shown and uploads fail with an error message.
 
-If you wish to just develop locally and not deploy to Vercel, [follow the steps below](#clone-and-run-locally).
+Other commands:
 
-## Clone and run locally
-
-1. You'll first need a Supabase project which can be made [via the Supabase dashboard](https://database.new)
-
-2. Create a Next.js app using the Supabase Starter template npx command
-
-   ```bash
-   npx create-next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   yarn create next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   pnpm create next-app --example with-supabase with-supabase-app
-   ```
-
-3. Use `cd` to change into the app's directory
-
-   ```bash
-   cd with-supabase-app
-   ```
-
-4. Rename `.env.example` to `.env.local` and update the following:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=[INSERT SUPABASE PROJECT URL]
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=[INSERT SUPABASE PROJECT API PUBLISHABLE OR ANON KEY]
+```bash
+pnpm dev     # Next.js dev server only (needs the backend variables)
+pnpm build   # production build
+pnpm lint    # ESLint
 ```
 
-> [!NOTE]
-> This example uses `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, which refers to Supabase's new **publishable** key format.
-> Both legacy **anon** keys and new **publishable** keys can be used with this variable name during the transition period. Supabase's dashboard may show `NEXT_PUBLIC_SUPABASE_ANON_KEY`; its value can be used in this example.
-> See the [full announcement](https://github.com/orgs/supabase/discussions/29260) for more information.
+## Configuration
 
-Both `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can be found in [your Supabase project's API settings](https://supabase.com/dashboard/project/_?showConnect=true)
+All variables are listed in [`.env.example`](./.env.example). In Amplify, plain values and secrets are set with `aws amplifygen3 var set` (add `--secret` for secrets) and take effect on the next deployment.
 
-5. You can now run the Next.js local development server:
+| Variable | Purpose |
+| --- | --- |
+| `AMPLIFY_BACKEND_URL`, `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Backend location and public key. Set by Amplify. |
+| `NEXT_PUBLIC_SITE_URL` | Public URL of the site, used in WhatsApp reminder links. |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | Cloudflare R2 access. Server-only secrets. |
+| `R2_ENDPOINT` | Optional. Overrides the R2 endpoint (local S3 server). |
+| `CRON_SECRET` | Shared secret of `/api/cron/*`. Also a GitHub Actions secret. |
+| `FX_API_URL`, `FX_FALLBACK_RATE` | Optional exchange-rate provider and last-resort rate. |
 
-   ```bash
-   npm run dev
-   ```
+### R2 bucket
 
-   The starter kit should now be running on [localhost:3000](http://localhost:3000/).
+1. Create a bucket and keep public access disabled.
+2. Create an R2 API token with Object Read & Write limited to that bucket.
+3. Set the four `R2_*` variables as server-side secrets. No CORS rules are needed: the browser only loads images and downloads through signed URLs.
 
-6. This template comes with the default shadcn/ui style initialized. If you instead want other ui.shadcn styles, delete `components.json` and [re-install shadcn/ui](https://ui.shadcn.com/docs/installation/next)
+### Daily jobs
 
-> Check out [the docs for Local Development](https://supabase.com/docs/guides/getting-started/local-development) to also run Supabase locally.
+[`.github/workflows/daily-cron.yml`](./.github/workflows/daily-cron.yml) runs at 04:30 UTC (00:30 in La Paz): it calls `/api/cron/exchange-rate`, then `/api/cron/billing-cycle`. Set the repository secret `CRON_SECRET` (same value as in the app) and the repository variable `APP_URL`. GitHub can delay scheduled runs and disables them after 60 days without repository activity. Billing catches up on missed days, so a late run is recovered by the next one.
 
-## Feedback and issues
+## Deployment
 
-Please file feedback and issues over on the [Supabase GitHub org](https://github.com/supabase/supabase/issues/new/choose).
-
-## More Supabase examples
-
-- [Next.js Subscription Payments Starter](https://github.com/vercel/nextjs-subscription-payments)
-- [Cookie-based Auth and the Next.js 13 App Router (free course)](https://youtube.com/playlist?list=PL5S4mPUpp4OtMhpnp93EFSo42iQ40XjbF)
-- [Supabase Auth and the Next.js App Router](https://github.com/supabase/supabase/tree/master/examples/auth/nextjs)
+`main` deploys to the Amplify `production` environment and every other branch to `preview`. The build uses the Next.js adapter (`npx @aws-amplifygen3/adapter-nextjs`, see `amplify.jsonc`). A migration file must never be edited after a deployment has applied it: add a new file instead.

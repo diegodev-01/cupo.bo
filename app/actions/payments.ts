@@ -14,7 +14,7 @@ import {
 } from "@/lib/storage/access";
 import { checkImageFile, isUuid, parseRejectionReason } from "@/lib/validation";
 
-type Supabase = Awaited<ReturnType<typeof createClient>>;
+type Db = Awaited<ReturnType<typeof createClient>>;
 type DbError = { code?: string; message?: string } | null | undefined;
 
 // Database exceptions the user can act on. Everything else gets a generic message.
@@ -43,10 +43,10 @@ function revalidateGroup(groupId: string | null) {
 }
 
 async function getServiceGroupId(
-  supabase: Supabase,
+  db: Db,
   serviceId: string,
 ): Promise<{ error: string } | { groupId: string }> {
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("group_services")
     .select("group_id")
     .eq("id", serviceId)
@@ -61,11 +61,11 @@ async function getServiceGroupId(
 }
 
 async function isLeaderOf(
-  supabase: Supabase,
+  db: Db,
   groupId: string,
   userId: string,
 ): Promise<{ error: string } | { leader: boolean }> {
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("group_members")
     .select("role")
     .eq("group_id", groupId)
@@ -98,10 +98,10 @@ function one<T>(value: T | T[] | null | undefined): T | null {
 // Loads a payment record with its group. RLS limits it to the record's owner and to the leader
 // of the service's group.
 async function loadRecordContext(
-  supabase: Supabase,
+  db: Db,
   recordId: string,
 ): Promise<{ error: string } | { ctx: RecordContext }> {
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("payment_records")
     .select("id, service_subscriptions!inner(group_services!inner(group_id))")
     .eq("id", recordId)
@@ -123,19 +123,19 @@ export async function subscribeToServiceAction(
 ): Promise<ActionState> {
   if (!isUuid(serviceId)) return { error: "Servicio no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
-  const service = await getServiceGroupId(supabase, serviceId);
+  const service = await getServiceGroupId(db, serviceId);
   if ("error" in service) return { error: service.error };
 
   // service_subscriptions.user_id references profiles: make sure the row exists.
-  if (!(await ensureProfile(supabase))) {
+  if (!(await ensureProfile(db))) {
     return {
       error: "No se pudo completar la suscripción. Inténtalo de nuevo.",
     };
   }
 
-  const { error } = await supabase
+  const { error } = await db
     .from("service_subscriptions")
     .insert({ service_id: serviceId, user_id: user.id });
   if (error) {
@@ -158,9 +158,9 @@ export async function unsubscribeFromServiceAction(
 ): Promise<ActionState> {
   if (!isUuid(subscriptionId)) return { error: "Suscripción no válida." };
 
-  const { supabase } = await requireUser();
+  const { db } = await requireUser();
 
-  const { data: sub, error: lookupError } = await supabase
+  const { data: sub, error: lookupError } = await db
     .from("service_subscriptions")
     .select("service_id")
     .eq("id", subscriptionId)
@@ -169,9 +169,9 @@ export async function unsubscribeFromServiceAction(
     logError("unsubscribeFromServiceAction: lookup failed", lookupError);
     return { error: "No se pudo cancelar la suscripción. Inténtalo de nuevo." };
   }
-  const group = sub ? await getServiceGroupId(supabase, sub.service_id) : null;
+  const group = sub ? await getServiceGroupId(db, sub.service_id) : null;
 
-  const { error } = await supabase.rpc("cancel_service_subscription", {
+  const { error } = await db.rpc("cancel_service_subscription", {
     p_subscription_id: subscriptionId,
   });
   if (error) {
@@ -196,11 +196,11 @@ export async function submitPaymentReceiptAction(
 ): Promise<ActionState> {
   if (!isUuid(paymentRecordId)) return { error: "Pago no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
   // Authorization comes from the payment record read through RLS: the caller must own it, it
   // must be PENDING or REJECTED and the caller must not lead the group.
-  const access = await authorizeReceiptUpload(supabase, user.id, paymentRecordId);
+  const access = await authorizeReceiptUpload(db, user.id, paymentRecordId);
   if (!access.ok) return { error: storageErrorMessage(access.error) };
   const { grant } = access;
 
@@ -216,7 +216,7 @@ export async function submitPaymentReceiptAction(
     return { error: "No se pudo subir el comprobante. Inténtalo de nuevo." };
   }
 
-  const { data: updated, error: updateError } = await supabase
+  const { data: updated, error: updateError } = await db
     .from("payment_records")
     .update({ status: "UNDER_REVIEW", receipt_path: uploaded.key })
     .eq("id", grant.recordId)
@@ -225,7 +225,7 @@ export async function submitPaymentReceiptAction(
 
   if (updateError || !updated?.length) {
     logError("submitPaymentReceiptAction: update failed", updateError);
-    await discardFailedReceipt(supabase, grant, uploaded.key);
+    await discardFailedReceipt(db, grant, uploaded.key);
     return {
       error: friendlyDbError(
         updateError,
@@ -235,7 +235,7 @@ export async function submitPaymentReceiptAction(
   }
 
   // A rejected payment had a previous receipt that is now obsolete.
-  await discardSupersededReceipt(supabase, grant, uploaded.key);
+  await discardSupersededReceipt(db, grant, uploaded.key);
 
   revalidateGroup(grant.groupId);
   return { ok: true };
@@ -259,19 +259,19 @@ export async function validatePaymentAction(
     rejectionReason = parsed.reason;
   }
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
-  const loaded = await loadRecordContext(supabase, paymentRecordId);
+  const loaded = await loadRecordContext(db, paymentRecordId);
   if ("error" in loaded) return { error: loaded.error };
   const { ctx } = loaded;
 
-  const role = await isLeaderOf(supabase, ctx.groupId, user.id);
+  const role = await isLeaderOf(db, ctx.groupId, user.id);
   if ("error" in role) return { error: role.error };
   if (!role.leader) {
     return { error: "Solo el líder del grupo puede revisar pagos." };
   }
 
-  const { data: updated, error } = await supabase
+  const { data: updated, error } = await db
     .from("payment_records")
     .update({
       status: decision,
@@ -300,19 +300,19 @@ export async function markReminderSentAction(
 ): Promise<ActionState> {
   if (!isUuid(paymentRecordId)) return { error: "Pago no válido." };
 
-  const { supabase, user } = await requireUser();
+  const { db, user } = await requireUser();
 
-  const loaded = await loadRecordContext(supabase, paymentRecordId);
+  const loaded = await loadRecordContext(db, paymentRecordId);
   if ("error" in loaded) return { error: loaded.error };
   const { ctx } = loaded;
 
-  const role = await isLeaderOf(supabase, ctx.groupId, user.id);
+  const role = await isLeaderOf(db, ctx.groupId, user.id);
   if ("error" in role) return { error: role.error };
   if (!role.leader) {
     return { error: "Solo el líder del grupo puede enviar recordatorios." };
   }
 
-  const { data: updated, error } = await supabase
+  const { data: updated, error } = await db
     .from("payment_records")
     .update({ last_reminded_at: new Date().toISOString() })
     .eq("id", ctx.id)

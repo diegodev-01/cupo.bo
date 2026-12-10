@@ -52,14 +52,14 @@ export async function LeaderGroupDashboard({
   groupName: string;
   inviteCode: string;
 }) {
-  const supabase = await createClient();
+  const db = await createClient();
   // Request-time work starts after the cookies are read, so "today" is safe to compute.
   const today = getLaPazDate();
   let data: Awaited<ReturnType<typeof loadLeaderData>>;
   let origin: string;
   try {
     [data, origin] = await Promise.all([
-      loadLeaderData(supabase, groupId, today),
+      loadLeaderData(db, groupId, today),
       getSiteOrigin(),
     ]);
   } catch (error) {

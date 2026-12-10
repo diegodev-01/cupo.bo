@@ -17,18 +17,18 @@ async function GroupView({ params }: { params: Promise<{ groupId: string }> }) {
   const { groupId } = await params;
   if (!isUuid(groupId)) notFound();
 
-  const { supabase, user } = await requireUser(`/dashboard/groups/${groupId}`);
+  const { db, user } = await requireUser(`/dashboard/groups/${groupId}`);
 
   const [
     { data: group, error: groupError },
     { data: membership, error: membershipError },
   ] = await Promise.all([
-    supabase
+    db
       .from("groups")
       .select("id, name, invite_code")
       .eq("id", groupId)
       .maybeSingle<Group>(),
-    supabase
+    db
       .from("group_members")
       .select("role")
       .eq("group_id", groupId)

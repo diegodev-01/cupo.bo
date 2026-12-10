@@ -11,7 +11,7 @@ import type {
   QueueItem,
 } from "@/lib/billing/types";
 
-type Supabase = Awaited<ReturnType<typeof createClient>>;
+type Db = Awaited<ReturnType<typeof createClient>>;
 
 // Safety cap for the history query; the table collapses long lists anyway.
 const HISTORY_LIMIT = 1000;
@@ -55,8 +55,8 @@ const CREDENTIAL_COLUMNS =
 
 type SeatRow = { service_id: string; active_seats: number };
 
-async function loadSeatCounts(supabase: Supabase, groupId: string) {
-  const { data, error } = await supabase.rpc("get_service_seat_counts", {
+async function loadSeatCounts(db: Db, groupId: string) {
+  const { data, error } = await db.rpc("get_service_seat_counts", {
     p_group_id: groupId,
   });
   check("seat counts", error);
@@ -130,11 +130,11 @@ function flatten(rows: RecordRow[]): FlatRecord[] {
 }
 
 async function loadGroupRecords(
-  supabase: Supabase,
+  db: Db,
   groupId: string,
   userId?: string,
 ) {
-  let query = supabase
+  let query = db
     .from("payment_records")
     .select(RECORD_COLUMNS)
     .eq("service_subscriptions.group_services.group_id", groupId);
@@ -299,12 +299,12 @@ function buildQueue(records: FlatRecord[], receiptUrls: Map<string, string>) {
 }
 
 export async function loadLeaderData(
-  supabase: Supabase,
+  db: Db,
   groupId: string,
   today: string,
 ) {
   const [servicesRes, seats, records] = await Promise.all([
-    supabase
+    db
       .from("group_services")
       .select(
         `id, name, price_per_seat_usd, max_seats, billing_day, is_active, qr_image_path, ${CREDENTIAL_COLUMNS}`,
@@ -312,8 +312,8 @@ export async function loadLeaderData(
       .eq("group_id", groupId)
       .order("created_at", { ascending: true })
       .returns<ServiceRow[]>(),
-    loadSeatCounts(supabase, groupId),
-    loadGroupRecords(supabase, groupId),
+    loadSeatCounts(db, groupId),
+    loadGroupRecords(db, groupId),
   ]);
   check("services", servicesRes.error);
   const serviceRows = servicesRes.data ?? [];
@@ -326,9 +326,9 @@ export async function loadLeaderData(
   );
   // Each key is checked against its row through RLS before it is signed (10 minutes).
   const [qrUrls, receiptUrls] = await Promise.all([
-    signQrUrls(supabase, serviceRows.map((s) => s.qr_image_path)),
+    signQrUrls(db, serviceRows.map((s) => s.qr_image_path)),
     signReceiptUrls(
-      supabase,
+      db,
       queueRecords.map((r) => r.row.receipt_path),
     ),
   ]);
@@ -426,21 +426,21 @@ type SubscriptionRow = {
 };
 
 export async function loadMemberData(
-  supabase: Supabase,
+  db: Db,
   userId: string,
   groupId: string,
   today: string,
 ) {
   const [catalogRes, seats, subsRes, records, fx] = await Promise.all([
-    supabase
+    db
       .from("group_services")
       .select("id, name, price_per_seat_usd, max_seats, billing_day")
       .eq("group_id", groupId)
       .eq("is_active", true)
       .order("created_at", { ascending: true })
       .returns<CatalogRow[]>(),
-    loadSeatCounts(supabase, groupId),
-    supabase
+    loadSeatCounts(db, groupId),
+    db
       .from("service_subscriptions")
       .select(
         `id, service_id, group_services!inner(id, name, billing_day, qr_image_path, ${CREDENTIAL_COLUMNS})`,
@@ -450,7 +450,7 @@ export async function loadMemberData(
       .eq("group_services.group_id", groupId)
       .order("joined_at", { ascending: true })
       .returns<SubscriptionRow[]>(),
-    loadGroupRecords(supabase, groupId, userId),
+    loadGroupRecords(db, groupId, userId),
     getTodayExchangeRate(),
   ]);
   check("catalog", catalogRes.error);
@@ -478,8 +478,8 @@ export async function loadMemberData(
     .filter((r) => r?.row.receipt_path && r.row.status !== "APPROVED")
     .map((r) => r!.row.receipt_path);
   const [qrUrls, receiptUrls] = await Promise.all([
-    signQrUrls(supabase, qrPaths),
-    signReceiptUrls(supabase, receiptPaths),
+    signQrUrls(db, qrPaths),
+    signReceiptUrls(db, receiptPaths),
   ]);
 
   const subscriptionByService = new Map(subs.map((s) => [s.service.id, s.id]));

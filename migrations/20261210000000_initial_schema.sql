@@ -1,7 +1,7 @@
 -- cupo.bo initial schema for AWS Amplify (Gen 3): PostgreSQL 17 behind the PostgREST-compatible data API.
 --
--- This is the consolidated final state of the Supabase migrations of phases 2 to 4 (including the
--- member-removal and receipt fixes), ported to Amplify. It is a fresh start: no data is migrated.
+-- This is the consolidated final state of the schema of phases 2 to 4 (including the member-removal
+-- and receipt fixes). It is a fresh start: no data is migrated.
 --
 -- Amplify rules this file follows (docs: backend-data, backend-rls, backend-postgres):
 --   * Never edit this file after it has been applied anywhere: the next deployment fails with
@@ -1112,7 +1112,7 @@ grant execute on function
   public.has_approved_payment(uuid)
   to authenticated;
 
--- RPCs called by the app (supabase-style `rpc(name, args)` over the data API).
+-- RPCs called by the app (`rpc(name, args)` over the data API).
 grant execute on function public.get_group_by_invite(text) to anon, authenticated;
 grant execute on function
   public.ensure_profile(),
