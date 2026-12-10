@@ -5,6 +5,7 @@
 # pnpm's symlinked store: it fails with "is a directory link the middleware compute cannot
 # package".
 nodeLinker: hoisted
+minimumReleaseAge: 0
 
 # Dependency install scripts that pnpm 11+ may run. Without this the install fails with
 # ERR_PNPM_IGNORED_BUILDS for any script that is not allowed here.
