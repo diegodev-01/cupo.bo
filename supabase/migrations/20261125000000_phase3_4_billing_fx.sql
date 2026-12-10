@@ -20,7 +20,9 @@
 --       insert or delete; they can only move a record along the allowed transitions.
 --    9. handle_new_subscription: every new subscription gets its PENDING record for the
 --       current period, snapshotting price and exchange rate.
---   10. RPC cancel_service_subscription (keeps history, drops receipt-less PENDING records).
+--   10. RPC cancel_service_subscription (keeps history, drops receipt-less PENDING records) and
+--       the AFTER DELETE trigger on group_members that does the same for every ACTIVE
+--       subscription of a member who leaves or is removed, which frees their seats.
 --   11. RPC get_service_seat_counts.
 --   12. has_approved_payment(service_id): true when the caller's ACTIVE subscription has an
 --       APPROVED record for the current billing period.
@@ -38,7 +40,9 @@
 --         collected). unpaid_count counts PENDING and REJECTED. These fields are 0 for members.
 --       - my_pending_count: the caller's current-period PENDING/REJECTED records.
 --   16. Storage bucket payment-receipts (private, 5 MB, png/jpeg/webp) and its policies. Path:
---       {group_id}/{service_id}/{user_id}/{file}.
+--       {group_id}/{service_id}/{user_id}/{file}. Members can upload into their own folder and
+--       read (owner or leader); nobody can update or delete through the API. The server removes
+--       replaced or failed uploads with the service role.
 --
 -- Roles that may call each SECURITY DEFINER function are listed next to its grant.
 
@@ -576,6 +580,43 @@ $$;
 revoke all on function public.cancel_service_subscription(uuid) from public, anon;
 grant execute on function public.cancel_service_subscription(uuid) to authenticated;
 
+-- A member who leaves (or is removed by the leader) loses their subscriptions in that group.
+-- Same effect as cancel_service_subscription(): ACTIVE subscriptions of the group's services
+-- become CANCELLED (history stays, the seat is freed) and receipt-less PENDING records go.
+-- It also runs for the cascades of deleting a group or a user; there it finds nothing, or
+-- cancels rows that the same cascade deletes right after.
+create or replace function public.handle_member_removed()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  with cancelled as (
+    update public.service_subscriptions ss
+    set status = 'CANCELLED', cancelled_at = now()
+    from public.group_services gs
+    where gs.id = ss.service_id
+      and gs.group_id = old.group_id
+      and ss.user_id = old.user_id
+      and ss.status = 'ACTIVE'
+    returning ss.id
+  )
+  delete from public.payment_records pr
+  using cancelled c
+  where pr.subscription_id = c.id
+    and pr.status = 'PENDING'
+    and pr.receipt_path is null;
+
+  return null;
+end;
+$$;
+
+revoke all on function public.handle_member_removed() from public, anon, authenticated;
+
+drop trigger if exists on_member_removed on public.group_members;
+create trigger on_member_removed
+  after delete on public.group_members
+  for each row execute function public.handle_member_removed();
+
 -- ---------------------------------------------------------------------------
 -- 11. RPC: seats taken per service of a group (members only)
 -- ---------------------------------------------------------------------------
@@ -881,12 +922,9 @@ create policy "payment-receipts select owner or leader" on storage.objects
     )
   );
 
+-- No UPDATE or DELETE policy: members cannot remove receipts they uploaded (a deleted receipt
+-- would erase the evidence of a payment). The server removes obsolete uploads with the
+-- service role. The drop below also cleans up a database where an earlier draft was applied.
 drop policy if exists "payment-receipts delete own" on storage.objects;
-create policy "payment-receipts delete own" on storage.objects
-  for delete to authenticated
-  using (
-    bucket_id = 'payment-receipts'
-    and (storage.foldername(name))[3] = auth.uid()::text
-  );
 
 commit;

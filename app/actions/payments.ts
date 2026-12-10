@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { logError } from "@/lib/action-utils";
 import { requireUser } from "@/lib/auth";
 import type { ActionState } from "@/lib/groups";
+import { getAdminClient } from "@/lib/supabase/admin";
 import type { createClient } from "@/lib/supabase/server";
 import { checkImageFile, isUuid, parseRejectionReason } from "@/lib/validation";
 
@@ -134,12 +135,43 @@ async function loadRecordContext(
   };
 }
 
-async function removeObject(supabase: Supabase, path: string, scope: string) {
-  // remove() reports RLS-filtered deletes as an empty result, not as an error.
-  const { data, error } = await supabase.storage
-    .from(RECEIPT_BUCKET)
-    .remove([path]);
-  if (error || !data?.length) logError(scope, error);
+// Members have no DELETE policy on payment-receipts (a receipt is evidence of payment), so
+// obsolete uploads are removed here with the service role. The service role bypasses RLS,
+// hence the path is checked against the caller's own folder first:
+// {group_id}/{service_id}/{user_id}/{file}, with the ids taken from the verified record.
+function isOwnReceiptPath(
+  path: string,
+  ctx: RecordContext,
+  userId: string,
+): boolean {
+  if (ctx.ownerId !== userId) return false;
+  const prefix = `${ctx.groupId}/${ctx.serviceId}/${userId}/`;
+  if (!path.startsWith(prefix)) return false;
+  const file = path.slice(prefix.length);
+  return file.length > 0 && !file.includes("/") && !file.includes("..");
+}
+
+async function removeOwnReceipt(
+  path: string,
+  ctx: RecordContext,
+  userId: string,
+  scope: string,
+) {
+  if (!isOwnReceiptPath(path, ctx, userId)) {
+    console.error(scope, { message: "receipt path outside the owner folder" });
+    return;
+  }
+  try {
+    const { data, error } = await getAdminClient()
+      .storage.from(RECEIPT_BUCKET)
+      .remove([path]);
+    if (error || !data?.length) logError(scope, error);
+  } catch (err) {
+    // Missing server configuration: the orphan stays in the bucket, the action still ends.
+    console.error(scope, {
+      message: err instanceof Error ? err.message : "unknown error",
+    });
+  }
 }
 
 // 1. Subscribe to a service. The database trigger creates the PENDING payment record.
@@ -269,9 +301,10 @@ export async function submitPaymentReceiptAction(
 
   if (updateError || !updated?.length) {
     logError("submitPaymentReceiptAction: update failed", updateError);
-    await removeObject(
-      supabase,
+    await removeOwnReceipt(
       receiptPath,
+      ctx,
+      user.id,
       "submitPaymentReceiptAction: upload cleanup failed",
     );
     return {
@@ -284,9 +317,10 @@ export async function submitPaymentReceiptAction(
 
   // A rejected payment had a previous receipt that is now obsolete.
   if (ctx.receiptPath && ctx.receiptPath !== receiptPath) {
-    await removeObject(
-      supabase,
+    await removeOwnReceipt(
       ctx.receiptPath,
+      ctx,
+      user.id,
       "submitPaymentReceiptAction: previous receipt cleanup failed",
     );
   }
