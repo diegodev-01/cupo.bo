@@ -1,5 +1,13 @@
-# Dependency install scripts that pnpm 11+ may run. The Amplify build installs the latest pnpm,
-# which fails with ERR_PNPM_IGNORED_BUILDS for any script that is not allowed here.
+# pnpm 11+ reads pnpm settings from this file, not from .npmrc (which keeps the same line for
+# pnpm 10). The Amplify build installs the latest pnpm.
+
+# Flat node_modules. The Next.js adapter cannot package the proxy (middleware) bundle from
+# pnpm's symlinked store: it fails with "is a directory link the middleware compute cannot
+# package".
+nodeLinker: hoisted
+
+# Dependency install scripts that pnpm 11+ may run. Without this the install fails with
+# ERR_PNPM_IGNORED_BUILDS for any script that is not allowed here.
 # esbuild comes with @aws-amplifygen3/adapter-nextjs and needs its postinstall step.
 allowBuilds:
   esbuild: true
