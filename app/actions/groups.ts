@@ -5,7 +5,13 @@ import { notFound, redirect } from "next/navigation";
 import { logError, text } from "@/lib/action-utils";
 import { requireUser } from "@/lib/auth";
 import { isValidInviteCode, type ActionState } from "@/lib/groups";
-import { putObject, qrObjectKey, removeObjects } from "@/lib/storage";
+import {
+  authorizeQrUpload,
+  discardQr,
+  storageErrorMessage,
+  uploadQr,
+  type QrUploadGrant,
+} from "@/lib/storage/access";
 import {
   checkQrFile,
   isUuid,
@@ -97,32 +103,38 @@ export async function createServiceAction(
   if ("error" in parsed) return { error: parsed.error };
   const values = parsed.values;
 
+  // The id is generated here so that the QR can go to its final key before the RPC.
+  const serviceId = crypto.randomUUID();
+
   // QR opcional: un input file vacío llega como File de tamaño 0
-  let qrPath: string | null = null;
+  let qrUpload: { grant: QrUploadGrant; key: string } | null = null;
   const qrFile = formData.get("qr_file");
   if (qrFile instanceof File && qrFile.size > 0) {
     const checked = await checkQrFile(qrFile);
     if ("error" in checked) return { error: checked.error };
 
-    qrPath = qrObjectKey(groupId, crypto.randomUUID(), checked.type.ext);
-    const { error: uploadError } = await putObject(
-      qrPath,
-      qrFile,
-      checked.type.mime,
-    );
-    if (uploadError) {
-      logError("createServiceAction: qr upload failed", uploadError);
+    const access = await authorizeQrUpload(supabase, user.id, {
+      groupId,
+      serviceId,
+      existing: false,
+    });
+    if (!access.ok) return { error: storageErrorMessage(access.error) };
+
+    const uploaded = await uploadQr(access.grant, qrFile, checked.type);
+    if (!uploaded.ok) {
       return { error: "No se pudo subir el QR. Inténtalo de nuevo." };
     }
+    qrUpload = { grant: access.grant, key: uploaded.key };
   }
 
   const { error: rpcError } = await supabase.rpc("create_group_service", {
     p_group_id: groupId,
+    p_service_id: serviceId,
     p_name: values.name,
     p_price_per_seat_usd: values.priceUsd,
     p_max_seats: values.maxSeats,
     p_billing_day: values.billingDay,
-    p_qr_image_path: qrPath,
+    p_qr_image_path: qrUpload?.key ?? null,
     p_account_email: values.accountEmail,
     p_account_password: values.accountPassword,
     p_invite_link: values.inviteLink,
@@ -131,12 +143,7 @@ export async function createServiceAction(
 
   if (rpcError) {
     logError("createServiceAction: create_group_service failed", rpcError);
-    if (qrPath) {
-      const { removed, error: removeError } = await removeObjects([qrPath]);
-      if (removeError || !removed) {
-        logError("createServiceAction: qr cleanup failed", removeError);
-      }
-    }
+    if (qrUpload) await discardQr(supabase, qrUpload.grant, qrUpload.key);
     return { error: "No se pudo crear el servicio. Inténtalo de nuevo." };
   }
 
@@ -240,26 +247,24 @@ export async function updateServiceAction(
   }
 
   // QR opcional: si llega uno nuevo se sube primero y el anterior se borra al final.
-  let newQrPath: string | null = null;
+  let qrUpload: { grant: QrUploadGrant; key: string } | null = null;
   const qrFile = formData.get("qr_file");
   if (qrFile instanceof File && qrFile.size > 0) {
     const checked = await checkQrFile(qrFile);
     if ("error" in checked) return { error: checked.error };
 
-    newQrPath = qrObjectKey(
-      service.group_id,
-      crypto.randomUUID(),
-      checked.type.ext,
-    );
-    const { error: uploadError } = await putObject(
-      newQrPath,
-      qrFile,
-      checked.type.mime,
-    );
-    if (uploadError) {
-      logError("updateServiceAction: qr upload failed", uploadError);
+    const access = await authorizeQrUpload(supabase, user.id, {
+      groupId: service.group_id,
+      serviceId,
+      existing: true,
+    });
+    if (!access.ok) return { error: storageErrorMessage(access.error) };
+
+    const uploaded = await uploadQr(access.grant, qrFile, checked.type);
+    if (!uploaded.ok) {
       return { error: "No se pudo subir el QR. Inténtalo de nuevo." };
     }
+    qrUpload = { grant: access.grant, key: uploaded.key };
   }
 
   const changes: Record<string, string | number | boolean> = {
@@ -269,7 +274,7 @@ export async function updateServiceAction(
     billing_day: values.billingDay,
   };
   if (isActive.value !== undefined) changes.is_active = isActive.value;
-  if (newQrPath) changes.qr_image_path = newQrPath;
+  if (qrUpload) changes.qr_image_path = qrUpload.key;
 
   const { data: updated, error: updateError } = await supabase
     .from("group_services")
@@ -279,22 +284,13 @@ export async function updateServiceAction(
 
   if (updateError || !updated?.length) {
     logError("updateServiceAction: update failed", updateError);
-    if (newQrPath) {
-      const { removed, error: removeError } = await removeObjects([newQrPath]);
-      if (removeError || !removed) {
-        logError("updateServiceAction: new qr cleanup failed", removeError);
-      }
-    }
+    if (qrUpload) await discardQr(supabase, qrUpload.grant, qrUpload.key);
     return { error: "No se pudo actualizar el servicio. Inténtalo de nuevo." };
   }
 
-  if (newQrPath && service.qr_image_path && service.qr_image_path !== newQrPath) {
-    const { removed, error: removeError } = await removeObjects([
-      service.qr_image_path,
-    ]);
-    if (removeError || !removed) {
-      logError("updateServiceAction: old qr cleanup failed", removeError);
-    }
+  // The replaced QR is deleted only once the row points at the new one.
+  if (qrUpload && service.qr_image_path && service.qr_image_path !== qrUpload.key) {
+    await discardQr(supabase, qrUpload.grant, service.qr_image_path);
   }
 
   revalidatePath(`/dashboard/groups/${service.group_id}`);

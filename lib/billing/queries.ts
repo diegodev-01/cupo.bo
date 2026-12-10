@@ -1,7 +1,7 @@
 import "server-only";
 import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
 import type { createClient } from "@/lib/backend/server";
-import { signUrls } from "@/lib/storage";
+import { signQrUrls, signReceiptUrls } from "@/lib/storage/access";
 import { currentPeriodStart } from "@/lib/billing/format";
 import type {
   CredentialsData,
@@ -13,8 +13,6 @@ import type {
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 
-const QR_BUCKET = "service-qrs";
-const RECEIPT_BUCKET = "payment-receipts";
 // Safety cap for the history query; the table collapses long lists anyway.
 const HISTORY_LIMIT = 1000;
 
@@ -326,11 +324,11 @@ export async function loadLeaderData(
       (r.subStatus === "ACTIVE" &&
         (r.row.status === "PENDING" || r.row.status === "REJECTED")),
   );
+  // Each key is checked against its row through RLS before it is signed (10 minutes).
   const [qrUrls, receiptUrls] = await Promise.all([
-    signUrls(supabase, QR_BUCKET, serviceRows.map((s) => s.qr_image_path)),
-    signUrls(
+    signQrUrls(supabase, serviceRows.map((s) => s.qr_image_path)),
+    signReceiptUrls(
       supabase,
-      RECEIPT_BUCKET,
       queueRecords.map((r) => r.row.receipt_path),
     ),
   ]);
@@ -346,7 +344,9 @@ export async function loadLeaderData(
       billingDay: s.billing_day,
       isActive: s.is_active,
       hasQr: !!s.qr_image_path,
-      qrUrl: s.qr_image_path ? (qrUrls.get(s.qr_image_path) ?? null) : null,
+      qrUrl: s.qr_image_path
+        ? (qrUrls.get(s.qr_image_path)?.viewUrl ?? null)
+        : null,
       credentials: creds ?? {
         accountEmail: null,
         accountPassword: null,
@@ -477,10 +477,9 @@ export async function loadMemberData(
   const receiptPaths = [...chosen.values()]
     .filter((r) => r?.row.receipt_path && r.row.status !== "APPROVED")
     .map((r) => r!.row.receipt_path);
-  const [qrUrls, qrDownloads, receiptUrls] = await Promise.all([
-    signUrls(supabase, QR_BUCKET, qrPaths),
-    signUrls(supabase, QR_BUCKET, qrPaths, { download: true }),
-    signUrls(supabase, RECEIPT_BUCKET, receiptPaths),
+  const [qrUrls, receiptUrls] = await Promise.all([
+    signQrUrls(supabase, qrPaths),
+    signReceiptUrls(supabase, receiptPaths),
   ]);
 
   const subscriptionByService = new Map(subs.map((s) => [s.service.id, s.id]));
@@ -507,8 +506,8 @@ export async function loadMemberData(
       serviceId: s.service.id,
       serviceName: s.service.name,
       billingDay: s.service.billing_day,
-      qrUrl: path ? (qrUrls.get(path) ?? null) : null,
-      qrDownloadUrl: path ? (qrDownloads.get(path) ?? null) : null,
+      qrUrl: path ? (qrUrls.get(path)?.viewUrl ?? null) : null,
+      qrDownloadUrl: path ? (qrUrls.get(path)?.downloadUrl ?? null) : null,
       credentials: toCredentials(one(s.service.service_credentials)),
       record: r
         ? {

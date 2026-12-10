@@ -6,11 +6,12 @@ import type { ActionState } from "@/lib/groups";
 import { ensureProfile, requireUser } from "@/lib/auth";
 import type { createClient } from "@/lib/backend/server";
 import {
-  putObject,
-  receiptFolder,
-  receiptObjectKey,
-  removeObjects,
-} from "@/lib/storage";
+  authorizeReceiptUpload,
+  discardFailedReceipt,
+  discardSupersededReceipt,
+  storageErrorMessage,
+  uploadReceipt,
+} from "@/lib/storage/access";
 import { checkImageFile, isUuid, parseRejectionReason } from "@/lib/validation";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
@@ -79,24 +80,14 @@ async function isLeaderOf(
 
 type RecordContext = {
   id: string;
-  status: string;
-  receiptPath: string | null;
-  ownerId: string;
-  subscriptionStatus: string;
-  serviceId: string;
   groupId: string;
 };
 
 type RecordRow = {
   id: string;
-  status: string;
-  receipt_path: string | null;
   service_subscriptions: SubscriptionEmbed | SubscriptionEmbed[] | null;
 };
 type SubscriptionEmbed = {
-  user_id: string;
-  status: string;
-  service_id: string;
   group_services: { group_id: string } | { group_id: string }[] | null;
 };
 
@@ -104,17 +95,15 @@ function one<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 }
 
-// Loads a payment record with its subscription and service. RLS limits it to the record's
-// owner and to the leader of the service's group.
+// Loads a payment record with its group. RLS limits it to the record's owner and to the leader
+// of the service's group.
 async function loadRecordContext(
   supabase: Supabase,
   recordId: string,
 ): Promise<{ error: string } | { ctx: RecordContext }> {
   const { data, error } = await supabase
     .from("payment_records")
-    .select(
-      "id, status, receipt_path, service_subscriptions!inner(user_id, status, service_id, group_services!inner(group_id))",
-    )
+    .select("id, service_subscriptions!inner(group_services!inner(group_id))")
     .eq("id", recordId)
     .maybeSingle<RecordRow>();
   if (error) {
@@ -125,59 +114,7 @@ async function loadRecordContext(
   const service = one(sub?.group_services);
   if (!data || !sub || !service) return { error: "Pago no encontrado." };
 
-  return {
-    ctx: {
-      id: data.id,
-      status: data.status,
-      receiptPath: data.receipt_path,
-      ownerId: sub.user_id,
-      subscriptionStatus: sub.status,
-      serviceId: sub.service_id,
-      groupId: service.group_id,
-    },
-  };
-}
-
-// Members cannot delete receipts (a receipt is evidence of payment), so obsolete uploads are
-// removed here with the app's own storage credentials, which are not subject to RLS. Hence the
-// key is checked against the caller's own folder first:
-// payment-receipts/{group_id}/{service_id}/{user_id}/{file}, with the ids taken from the
-// verified record.
-function isOwnReceiptPath(
-  path: string,
-  ctx: RecordContext,
-  userId: string,
-): boolean {
-  if (ctx.ownerId !== userId) return false;
-  const prefix = receiptFolder({
-    groupId: ctx.groupId,
-    serviceId: ctx.serviceId,
-    userId,
-  });
-  if (!path.startsWith(prefix)) return false;
-  const file = path.slice(prefix.length);
-  return file.length > 0 && !file.includes("/") && !file.includes("..");
-}
-
-async function removeOwnReceipt(
-  path: string,
-  ctx: RecordContext,
-  userId: string,
-  scope: string,
-) {
-  if (!isOwnReceiptPath(path, ctx, userId)) {
-    console.error(scope, { message: "receipt path outside the owner folder" });
-    return;
-  }
-  try {
-    const { removed, error } = await removeObjects([path]);
-    if (error || !removed) logError(scope, error);
-  } catch (err) {
-    // Missing server configuration: the orphan stays in the bucket, the action still ends.
-    console.error(scope, {
-      message: err instanceof Error ? err.message : "unknown error",
-    });
-  }
+  return { ctx: { id: data.id, groupId: service.group_id } };
 }
 
 // 1. Subscribe to a service. The database trigger creates the PENDING payment record.
@@ -261,30 +198,11 @@ export async function submitPaymentReceiptAction(
 
   const { supabase, user } = await requireUser();
 
-  const loaded = await loadRecordContext(supabase, paymentRecordId);
-  if ("error" in loaded) return { error: loaded.error };
-  const { ctx } = loaded;
-
-  if (ctx.ownerId !== user.id) {
-    return { error: "Solo puedes subir comprobantes de tus propios pagos." };
-  }
-  if (ctx.subscriptionStatus !== "ACTIVE") {
-    return { error: "Tu suscripción a este servicio está cancelada." };
-  }
-  if (ctx.status !== "PENDING" && ctx.status !== "REJECTED") {
-    return { error: "Este pago ya está en revisión o fue aprobado." };
-  }
-
-  // The leader of a group cannot go through the receipt flow (the database treats them as
-  // the reviewer), so stop before uploading anything.
-  const role = await isLeaderOf(supabase, ctx.groupId, user.id);
-  if ("error" in role) return { error: role.error };
-  if (role.leader) {
-    return {
-      error:
-        "Como líder del grupo no necesitas subir comprobante: aprueba tu propio pago desde el panel.",
-    };
-  }
+  // Authorization comes from the payment record read through RLS: the caller must own it, it
+  // must be PENDING or REJECTED and the caller must not lead the group.
+  const access = await authorizeReceiptUpload(supabase, user.id, paymentRecordId);
+  if (!access.ok) return { error: storageErrorMessage(access.error) };
+  const { grant } = access;
 
   const file = formData.get("receipt_file");
   if (!(file instanceof File) || file.size === 0) {
@@ -293,41 +211,21 @@ export async function submitPaymentReceiptAction(
   const checked = await checkImageFile(file, "El comprobante");
   if ("error" in checked) return { error: checked.error };
 
-  const receiptPath = receiptObjectKey(
-    {
-      groupId: ctx.groupId,
-      serviceId: ctx.serviceId,
-      userId: user.id,
-      recordId: ctx.id,
-    },
-    crypto.randomUUID(),
-    checked.type.ext,
-  );
-  const { error: uploadError } = await putObject(
-    receiptPath,
-    file,
-    checked.type.mime,
-  );
-  if (uploadError) {
-    logError("submitPaymentReceiptAction: upload failed", uploadError);
+  const uploaded = await uploadReceipt(grant, file, checked.type);
+  if (!uploaded.ok) {
     return { error: "No se pudo subir el comprobante. Inténtalo de nuevo." };
   }
 
   const { data: updated, error: updateError } = await supabase
     .from("payment_records")
-    .update({ status: "UNDER_REVIEW", receipt_path: receiptPath })
-    .eq("id", ctx.id)
+    .update({ status: "UNDER_REVIEW", receipt_path: uploaded.key })
+    .eq("id", grant.recordId)
     .in("status", ["PENDING", "REJECTED"])
     .select("id");
 
   if (updateError || !updated?.length) {
     logError("submitPaymentReceiptAction: update failed", updateError);
-    await removeOwnReceipt(
-      receiptPath,
-      ctx,
-      user.id,
-      "submitPaymentReceiptAction: upload cleanup failed",
-    );
+    await discardFailedReceipt(supabase, grant, uploaded.key);
     return {
       error: friendlyDbError(
         updateError,
@@ -337,16 +235,9 @@ export async function submitPaymentReceiptAction(
   }
 
   // A rejected payment had a previous receipt that is now obsolete.
-  if (ctx.receiptPath && ctx.receiptPath !== receiptPath) {
-    await removeOwnReceipt(
-      ctx.receiptPath,
-      ctx,
-      user.id,
-      "submitPaymentReceiptAction: previous receipt cleanup failed",
-    );
-  }
+  await discardSupersededReceipt(supabase, grant, uploaded.key);
 
-  revalidateGroup(ctx.groupId);
+  revalidateGroup(grant.groupId);
   return { ok: true };
 }
 
