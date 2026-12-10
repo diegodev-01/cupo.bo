@@ -9,11 +9,14 @@ export async function GET(request: NextRequest) {
   const denied = verifyCronRequest(request);
   if (denied) return denied;
 
+  // isFallback covers both failure modes: the latest stored rate after a failed fetch
+  // (source "db-latest") and the hard-coded rate (source "fallback"). Either way today's
+  // official rate is missing, so the cron run is reported as failed.
   const fx = await getTodayExchangeRate();
   return Response.json(
     { rate: fx.rate, rateDate: fx.rateDate, source: fx.source },
     {
-      status: fx.source === "fallback" ? 502 : 200,
+      status: fx.isFallback ? 502 : 200,
       headers: { "Cache-Control": "no-store" },
     },
   );
