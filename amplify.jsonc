@@ -45,7 +45,7 @@
           // The OAuth client ID is public, so it is a plain value. Replace the placeholder
           // with the ID of your Google OAuth client before the first deployment. Add
           // <backend URL>/auth/callback/google as an authorized redirect URI in Google Cloud.
-          "clientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+          "clientId": "701364444883-uht47n01lflbucnnqfi3a47o7tovbri1.apps.googleusercontent.com",
           // Only a ${env:NAME} reference is allowed here, never the secret. Store the value
           // per environment: aws amplifygen3 var set GOOGLE_CLIENT_SECRET --secret --scope BACKEND --env <env>
           // Locally, put GOOGLE_CLIENT_SECRET=... in .secrets/client_secrets.env (git-ignored).
