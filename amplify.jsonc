@@ -71,7 +71,7 @@
           },
           "socialProviders": {
             "google": {
-              "clientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+              "clientId": "701364444883-uht47n01lflbucnnqfi3a47o7tovbri1.apps.googleusercontent.com",
               "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
             }
           }
