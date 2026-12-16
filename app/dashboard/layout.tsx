@@ -1,8 +1,10 @@
 import { EnvVarWarning } from "@/components/env-var-warning";
 import { AuthButton } from "@/components/auth-button";
+import { BottomTabBar } from "@/components/nav/bottom-tab-bar";
 import { MainNav } from "@/components/nav/main-nav";
 import { ThemeSwitcher } from "@/components/theme-switcher";
-import { hasEnvVars } from "@/lib/utils";
+import { BOTTOM_TAB_BAR_PADDING_CLASS } from "@/lib/navigation";
+import { cn, hasEnvVars } from "@/lib/utils";
 import Link from "next/link";
 import { Suspense } from "react";
 
@@ -12,7 +14,12 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    <main className="min-h-screen flex flex-col items-center">
+    <main
+      className={cn(
+        "min-h-screen flex flex-col items-center",
+        BOTTOM_TAB_BAR_PADDING_CLASS,
+      )}
+    >
       <div className="flex-1 w-full flex flex-col gap-10 items-center">
         <header className="w-full flex justify-center border-b border-b-foreground/10 min-h-16">
           <div className="w-full max-w-5xl flex flex-wrap justify-between items-center gap-x-3 gap-y-2 py-2 px-5 text-sm">
@@ -21,7 +28,7 @@ export default function DashboardLayout({
             </Link>
             {/* usePathname suspends on dynamic routes (cacheComponents), so keep it in Suspense. */}
             <Suspense>
-              <MainNav className="order-last w-full md:order-none md:w-auto" />
+              <MainNav className="hidden md:block" />
             </Suspense>
             {!hasEnvVars ? (
               <EnvVarWarning />
@@ -37,6 +44,9 @@ export default function DashboardLayout({
           <ThemeSwitcher />
         </footer>
       </div>
+      <Suspense>
+        <BottomTabBar />
+      </Suspense>
     </main>
   );
 }

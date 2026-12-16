@@ -62,3 +62,15 @@ export function isNavItemActive(
     )
   );
 }
+
+/**
+ * Space the fixed bar occupies below the md breakpoint (4rem of tabs plus the bottom safe area).
+ * Use it as bottom padding on layouts that render the bar. Kept as a literal so Tailwind
+ * can see the classes. Lives here (not in the client component) so server components can read it.
+ */
+export const BOTTOM_TAB_BAR_PADDING_CLASS =
+  "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0";
+
+/** Same space as a standalone block, for pages that only render the bar conditionally. */
+export const BOTTOM_TAB_BAR_SPACER_CLASS =
+  "h-[calc(4rem+env(safe-area-inset-bottom))] md:hidden";
