@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { logError, text } from "@/lib/action-utils";
 import { requireUser } from "@/lib/auth";
+import { friendlyGroupError } from "@/lib/db-errors";
 import { setFlashSuccess } from "@/lib/flash";
 import { isValidInviteCode, type ActionState } from "@/lib/groups";
 import {
@@ -64,7 +65,12 @@ export async function joinGroupAction(inviteCode: string): Promise<ActionState> 
   });
   if (error || !isUuid(groupId)) {
     logError("joinGroupAction: rpc failed", error);
-    return { error: "No se pudo completar la unión. Inténtalo de nuevo." };
+    return {
+      error: friendlyGroupError(
+        error,
+        "No se pudo completar la unión. Inténtalo de nuevo.",
+      ),
+    };
   }
 
   revalidatePath("/dashboard");
@@ -152,7 +158,12 @@ export async function createServiceAction(
   if (rpcError) {
     logError("createServiceAction: create_group_service failed", rpcError);
     if (qrUpload) await discardQr(db, qrUpload.grant, qrUpload.key);
-    return { error: "No se pudo crear el servicio. Inténtalo de nuevo." };
+    return {
+      error: friendlyGroupError(
+        rpcError,
+        "No se pudo crear el servicio. Inténtalo de nuevo.",
+      ),
+    };
   }
 
   revalidatePath(`/dashboard/groups/${groupId}`);

@@ -16,8 +16,10 @@ import { deleteObject, putObject, signGetUrl } from "@/lib/storage/r2";
  *   Receipt  receipts/{groupId}/{paymentRecordId}/{userId}/{uuid}.{ext}
  *
  * Deletion rules: members never delete. The server removes only (a) the object it has just
- * uploaded when the database update fails and (b) the object that an update has just replaced.
- * An object that a row still references is never deleted.
+ * uploaded when the database update fails, (b) the object that an update has just replaced and
+ * (c) the objects of a group or service whose rows the caller (the owner, or a leader for a
+ * service) has just deleted, after collecting their keys through RLS. An object that a row
+ * still references is never deleted.
  */
 
 /** Lifetime of every signed read URL. A URL is a bearer link until it expires. */
@@ -483,4 +485,140 @@ export async function signReceiptUrls(
     return new Map();
   }
   return urls;
+}
+
+// ---------------------------------------------------------------------------
+// Cleanup after a permanent delete of a group or a service
+// ---------------------------------------------------------------------------
+// The database cascades remove the rows but not the objects. The caller collects the keys BEFORE
+// the delete (once the rows are gone nobody can read them) and removes the objects AFTER the
+// delete succeeded, so a failed delete never loses a QR or a receipt.
+
+const DELETE_CONCURRENCY = 5;
+const PAGE_SIZE = 1000;
+const UUID_PART = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const UUID_ONLY = new RegExp(`^${UUID_PART}$`);
+// One path segment: no slash and not "." or "..".
+const SEGMENT = "(?!\\.{1,2}(?:/|$))[^/\\u0000-\\u001f]+";
+
+/**
+ * True when `key` has the QR or receipt layout and sits under this group:
+ *   qrs/{groupId}/{serviceId}/{file}   receipts/{groupId}/{recordId}/{userId}/{file}
+ */
+function isGroupObjectKey(groupId: string, key: string): boolean {
+  if (!UUID_ONLY.test(groupId) || key.length > 1024) return false;
+  const g = groupId.toLowerCase();
+  const qr = new RegExp(`^qrs/${g}/${UUID_PART}/${SEGMENT}$`);
+  const receipt = new RegExp(`^receipts/${g}/${UUID_PART}/${SEGMENT}/${SEGMENT}$`);
+  return qr.test(key) || receipt.test(key);
+}
+
+type Page<T> = PromiseLike<{
+  data: T[] | null;
+  error: { code?: string; message?: string } | null;
+}>;
+
+/** Reads every page of a query (PostgREST caps a response). `null` when a page fails. */
+async function readAllPages<T>(
+  scope: string,
+  page: (from: number, to: number) => Page<T>,
+): Promise<T[] | null> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) {
+      logError(`${scope}: lookup failed`, error);
+      return null;
+    }
+    const rows = data ?? [];
+    out.push(...rows);
+    if (rows.length < PAGE_SIZE) return out;
+  }
+}
+
+/**
+ * Keys of the QR images and receipts that belong to a group, or to one service of it, read
+ * through the CALLER's RLS client (the owner and the leader can read all of them). Returns
+ * `null` when a lookup fails: the caller must then not delete, or the objects would be orphaned.
+ * Keys outside the group's layout are dropped (see isGroupObjectKey).
+ */
+export async function collectObjectKeys(
+  db: ServerClient,
+  target: { groupId: string; serviceId?: string },
+): Promise<string[] | null> {
+  const { groupId, serviceId } = target;
+
+  const qrRows = await readAllPages<{ qr_image_path: string }>("collectObjectKeys qr", (from, to) => {
+    let query = db
+      .from("group_services")
+      .select("qr_image_path")
+      .eq("group_id", groupId)
+      .not("qr_image_path", "is", null);
+    if (serviceId) query = query.eq("id", serviceId);
+    return query.order("id").range(from, to).returns<{ qr_image_path: string }[]>();
+  });
+  if (!qrRows) return null;
+
+  const receiptRows = await readAllPages<{ receipt_path: string }>(
+    "collectObjectKeys receipts",
+    (from, to) => {
+      let query = db
+        .from("payment_records")
+        .select("receipt_path, service_subscriptions!inner(service_id, group_services!inner(group_id))")
+        .not("receipt_path", "is", null)
+        .eq("service_subscriptions.group_services.group_id", groupId);
+      if (serviceId) query = query.eq("service_subscriptions.service_id", serviceId);
+      return query.order("id").range(from, to).returns<{ receipt_path: string }[]>();
+    },
+  );
+  if (!receiptRows) return null;
+
+  const all = uniqueKeys([
+    ...qrRows.map((r) => r.qr_image_path),
+    ...receiptRows.map((r) => r.receipt_path),
+  ]);
+  const valid = all.filter((key) => isGroupObjectKey(groupId, key));
+  if (valid.length !== all.length) {
+    console.error("collectObjectKeys: keys outside the group layout were skipped", {
+      skipped: all.length - valid.length,
+    });
+  }
+  return valid;
+}
+
+/**
+ * Deletes objects of a group (or of one of its services) that no row references any more. It
+ * only accepts keys that sit under `qrs/{groupId}/` or `receipts/{groupId}/` with the exact
+ * layout, so a wrong list can never reach another group's files. Runs with bounded concurrency
+ * and never throws: failures are counted and logged without the keys (they contain user ids).
+ */
+export async function deleteGroupObjects(
+  groupId: string,
+  keys: readonly string[],
+): Promise<void> {
+  const allowed = uniqueKeys([...keys]).filter((key) => isGroupObjectKey(groupId, key));
+  const rejected = new Set(keys).size - allowed.length;
+  if (rejected > 0) {
+    console.error("deleteGroupObjects: keys outside the group were refused", { rejected });
+  }
+
+  let failed = 0;
+  let next = 0;
+  const worker = async () => {
+    while (next < allowed.length) {
+      const key = allowed[next++];
+      if (!(await remove(key, "deleteGroupObjects"))) failed += 1;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DELETE_CONCURRENCY, allowed.length) }, worker),
+  );
+
+  if (failed > 0) {
+    console.error("deleteGroupObjects: some objects were left in the bucket", {
+      groupId,
+      failed,
+      total: allowed.length,
+    });
+  }
 }

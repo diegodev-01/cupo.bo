@@ -3,7 +3,12 @@
 export const SUCCESS_MESSAGES = {
   "group.created": "Grupo creado.",
   "group.joined": "Te uniste al grupo.",
+  "group.archived": "Grupo archivado.",
+  "group.restored": "Grupo restaurado.",
+  "group.deleted": "Grupo eliminado.",
+  "group.left": "Saliste del grupo.",
   "service.created": "Servicio creado.",
+  "service.deleted": "Servicio eliminado.",
   "service.updated": "Servicio actualizado.",
   "credentials.saved": "Credenciales guardadas.",
   "subscription.created": "Te suscribiste al servicio.",
