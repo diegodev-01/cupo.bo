@@ -163,7 +163,11 @@ export async function LeaderGroupDashboard({
       >
         <ServiceManager
           groupId={groupId}
+          groupName={groupName}
+          paymentUrl={paymentUrl}
+          today={today}
           services={data.services}
+          rosters={data.rosters}
           archived={archived}
         />
       </Section>

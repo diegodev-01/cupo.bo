@@ -25,6 +25,7 @@ import type { ToastKey } from "@/lib/toast-messages";
  */
 export function ConfirmActionDialog({
   triggerLabel,
+  triggerAriaLabel,
   triggerVariant = "outline",
   triggerSize = "sm",
   triggerClassName,
@@ -40,6 +41,8 @@ export function ConfirmActionDialog({
   onConfirm,
 }: {
   triggerLabel?: ReactNode;
+  /** Accessible name of the trigger when the visible label is not enough (e.g. to name the member). */
+  triggerAriaLabel?: string;
   triggerVariant?: ButtonProps["variant"];
   triggerSize?: ButtonProps["size"];
   triggerClassName?: string;
@@ -90,6 +93,7 @@ export function ConfirmActionDialog({
             size={triggerSize}
             className={triggerClassName}
             disabled={disabled}
+            aria-label={triggerAriaLabel}
           >
             {triggerLabel}
           </Button>

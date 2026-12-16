@@ -13,6 +13,7 @@ import type {
   MemberPhoneSource,
   PaymentStatus,
   QueueItem,
+  RosterEntry,
 } from "@/lib/billing/types";
 
 type Db = Awaited<ReturnType<typeof createClient>>;
@@ -641,12 +642,114 @@ function buildQueue(
   return [...review, ...unpaid].map(toItem);
 }
 
+type RosterSubscriptionRow = {
+  id: string;
+  user_id: string;
+  service_id: string;
+  profiles: Embed<{ full_name: string | null; whatsapp_phone: string | null }>;
+};
+
+/** ACTIVE subscriptions of every service of the group, with the member's profile. RLS lets leaders read them. */
+async function loadRosterSubscriptions(db: Db, groupId: string) {
+  const { data, error } = await db
+    .from("service_subscriptions")
+    .select(
+      "id, user_id, service_id, profiles(full_name, whatsapp_phone), group_services!inner(group_id)",
+    )
+    .eq("status", "ACTIVE")
+    .eq("group_services.group_id", groupId)
+    .order("joined_at", { ascending: true })
+    .returns<RosterSubscriptionRow[]>();
+  check("roster subscriptions", error);
+  return data ?? [];
+}
+
+/** Lower ranks need the leader's attention first. */
+function rosterRank(entry: RosterEntry): number {
+  const r = entry.record;
+  if (!r) return 4;
+  if ((r.status === "PENDING" || r.status === "REJECTED") && r.overdue) return 0;
+  if (r.status === "PENDING" || r.status === "REJECTED") return 1;
+  if (r.status === "UNDER_REVIEW") return 2;
+  return 3;
+}
+
+/**
+ * Members of each service. Built from the records already loaded (current period, ACTIVE
+ * subscriptions only), the group's subscriptions and the contact phones: no per-member queries.
+ */
+function buildRosters(
+  serviceRows: ServiceRow[],
+  subscriptions: RosterSubscriptionRow[],
+  records: FlatRecord[],
+  receiptUrls: Map<string, string>,
+  groupPhones: Map<string, string | null>,
+  rate: number,
+  today: string,
+): Record<string, RosterEntry[]> {
+  const currentRecord = new Map<string, FlatRecord>();
+  for (const r of records) {
+    if (r.subStatus !== "ACTIVE") continue;
+    if (r.row.period_start !== currentPeriodStart(r.billingDay, today)) continue;
+    currentRecord.set(`${r.serviceId}:${r.userId}`, r);
+  }
+
+  const rosters: Record<string, RosterEntry[]> = {};
+  for (const s of serviceRows) {
+    const approxBob = ceilBob(Number(s.price_per_seat_usd) * rate);
+    const entries: RosterEntry[] = [];
+    for (const sub of subscriptions) {
+      if (sub.service_id !== s.id) continue;
+      const profile = one(sub.profiles);
+      const groupPhone = groupPhones.get(sub.user_id) ?? null;
+      const profilePhone = profile?.whatsapp_phone ?? null;
+      const effective = resolveMemberPhone(profilePhone, groupPhone);
+      const r = currentRecord.get(`${s.id}:${sub.user_id}`) ?? null;
+      const unpaid = r?.row.status === "PENDING" || r?.row.status === "REJECTED";
+      entries.push({
+        subscriptionId: sub.id,
+        memberId: sub.user_id,
+        memberName: profile?.full_name?.trim() || "Miembro sin nombre",
+        memberPhone: effective.phone,
+        memberPhoneSource: effective.source,
+        memberProfilePhone: profilePhone,
+        memberGroupPhone: groupPhone,
+        seatAmountBob: r ? ceilBob(Number(r.row.amount_bob)) : approxBob,
+        amountApproximate: !r,
+        record: r
+          ? {
+              id: r.row.id,
+              status: r.row.status,
+              periodStart: r.row.period_start,
+              dueDate: r.row.due_date,
+              overdue: unpaid && r.row.due_date < today,
+              amountUsd: Number(r.row.amount_usd),
+              amountBob: Number(r.row.amount_bob),
+              lastRemindedAt: r.row.last_reminded_at,
+              receiptUrl:
+                r.row.status === "UNDER_REVIEW" && r.row.receipt_path
+                  ? (receiptUrls.get(r.row.receipt_path) ?? null)
+                  : null,
+            }
+          : null,
+      });
+    }
+    entries.sort(
+      (a, b) =>
+        rosterRank(a) - rosterRank(b) ||
+        a.memberName.localeCompare(b.memberName, "es"),
+    );
+    rosters[s.id] = entries;
+  }
+  return rosters;
+}
+
 export async function loadLeaderData(
   db: Db,
   groupId: string,
   today: string,
 ) {
-  const [servicesRes, seats, records, groupPhones] = await Promise.all([
+  const [servicesRes, seats, records, groupPhones, rosterSubs, fx] = await Promise.all([
     db
       .from("group_services")
       .select(
@@ -658,6 +761,8 @@ export async function loadLeaderData(
     loadSeatCounts(db, groupId),
     loadGroupRecords(db, groupId),
     loadGroupContactPhones(db, groupId),
+    loadRosterSubscriptions(db, groupId),
+    getTodayExchangeRate(),
   ]);
   check("services", servicesRes.error);
   const serviceRows = servicesRes.data ?? [];
@@ -704,6 +809,15 @@ export async function loadLeaderData(
     services,
     collections: summarize(serviceRows, records, today),
     queue: buildQueue(queueRecords, receiptUrls, groupPhones),
+    rosters: buildRosters(
+      serviceRows,
+      rosterSubs,
+      records,
+      receiptUrls,
+      groupPhones,
+      fx.rate,
+      today,
+    ),
   };
 }
 

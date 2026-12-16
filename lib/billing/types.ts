@@ -52,6 +52,39 @@ export type QueueItem = {
   rejectionReason: string | null;
 };
 
+/** Current-period payment record of a roster member. */
+export type RosterRecord = {
+  id: string;
+  status: PaymentStatus;
+  periodStart: string;
+  dueDate: string;
+  /** PENDING or REJECTED and past its due date. */
+  overdue: boolean;
+  amountUsd: number;
+  amountBob: number;
+  lastRemindedAt: string | null;
+  /** Signed URL of the receipt, only while the record is UNDER_REVIEW. */
+  receiptUrl: string | null;
+};
+
+/** One ACTIVE subscription of a service, as the leader sees it in the member roster. */
+export type RosterEntry = {
+  subscriptionId: string;
+  memberId: string;
+  memberName: string;
+  /** Effective reminder phone (E.164), see resolveMemberPhone. */
+  memberPhone: string | null;
+  memberPhoneSource: MemberPhoneSource | null;
+  memberProfilePhone: string | null;
+  memberGroupPhone: string | null;
+  /** Bs the member pays per period, whole Bs. */
+  seatAmountBob: number;
+  /** True when there is no record yet and the amount is price x today's rate. */
+  amountApproximate: boolean;
+  /** Record of the current billing period, or null when it has not been created yet. */
+  record: RosterRecord | null;
+};
+
 export type CredentialsData = {
   accountEmail: string | null;
   accountPassword: string | null;

@@ -7,6 +7,7 @@ import { updateServiceAction } from "@/app/actions/groups";
 import { CreateServiceForm } from "@/components/CreateServiceForm";
 import { CredentialsForm } from "@/components/CredentialsForm";
 import { EditServiceForm } from "@/components/EditServiceForm";
+import { ServiceRoster, summarizeRoster } from "@/components/ServiceRoster";
 import { TypedConfirmDialog } from "@/components/TypedConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import type { ManagedService } from "@/lib/billing/types";
+import type { ManagedService, RosterEntry } from "@/lib/billing/types";
 import { formatUsd } from "@/lib/fx/format";
 import { notifyResult } from "@/lib/notify";
 
@@ -54,11 +55,23 @@ function FormDialog({
   );
 }
 
+type RosterContext = {
+  groupId: string;
+  groupName: string;
+  paymentUrl: string;
+  /** Today in La Paz (YYYY-MM-DD). */
+  today: string;
+};
+
 function ServiceCard({
   service,
+  roster,
+  rosterContext,
   archived,
 }: {
   service: ManagedService;
+  roster: RosterEntry[];
+  rosterContext: RosterContext;
   archived: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -100,6 +113,7 @@ function ServiceCard({
             · {service.seatsUsed}/{service.maxSeats} cupos{full ? " (lleno)" : ""}
           </span>
         </p>
+        <p className="text-xs text-muted-foreground">{summarizeRoster(roster)}</p>
         <Button
           type="button"
           variant="ghost"
@@ -128,6 +142,15 @@ function ServiceCard({
               <dd className="tabular-nums">{formatUsd(service.priceUsd)}</dd>
             </div>
           </dl>
+
+          <ServiceRoster
+            roster={roster}
+            serviceId={service.id}
+            serviceName={service.name}
+            maxSeats={service.maxSeats}
+            archived={archived}
+            {...rosterContext}
+          />
 
           {!archived && (
             <div className="flex flex-col gap-1">
@@ -245,11 +268,22 @@ function ServiceCard({
 /** Services of the group: one collapsible card each, plus the "Agregar servicio" dialog. */
 export function ServiceManager({
   groupId,
+  groupName,
+  paymentUrl,
+  today,
   services,
+  rosters,
   archived,
 }: {
   groupId: string;
+  groupName: string;
+  /** Link to the member's payment area, used in WhatsApp reminders. */
+  paymentUrl: string;
+  /** Today in La Paz (YYYY-MM-DD). */
+  today: string;
   services: ManagedService[];
+  /** Members of each service, by service id. */
+  rosters: Record<string, RosterEntry[]>;
   /** The group is archived: services can be read, not changed, added or deleted. */
   archived: boolean;
 }) {
@@ -265,7 +299,12 @@ export function ServiceManager({
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {services.map((s) => (
             <li key={s.id}>
-              <ServiceCard service={s} archived={archived} />
+              <ServiceCard
+                service={s}
+                roster={rosters[s.id] ?? []}
+                rosterContext={{ groupId, groupName, paymentUrl, today }}
+                archived={archived}
+              />
             </li>
           ))}
         </ul>

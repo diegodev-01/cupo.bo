@@ -1,15 +1,15 @@
 "use client";
 
-import { useOptimistic, useRef, useState, useTransition } from "react";
-import toast from "react-hot-toast";
-import { BellRing, MessageCircle } from "lucide-react";
-import {
-  markReminderSentAction,
-  validatePaymentAction,
-} from "@/app/actions/payments";
-import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { useState, useTransition } from "react";
+import { BellRing } from "lucide-react";
+import { validatePaymentAction } from "@/app/actions/payments";
+import { MarkPaidButton } from "@/components/MarkPaidButton";
 import { MemberPhoneDialog } from "@/components/MemberPhoneDialog";
 import { PaymentStatusBadge } from "@/components/PaymentStatusBadge";
+import {
+  RemindWhatsAppButton,
+  usePaymentReminder,
+} from "@/components/RemindWhatsAppButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -177,8 +177,6 @@ const PHONE_SOURCE_LABEL = {
   group: "registrado por el líder",
 } as const;
 
-const NO_PHONE_TOAST_ID = "reminder.no_phone";
-
 function QueueRow({
   item,
   groupId,
@@ -195,12 +193,13 @@ function QueueRow({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [phoneDialogOpen, setPhoneDialogOpen] = useState(false);
-  // Shows "now" while the action runs. React drops it when the transition ends: on success the
-  // refreshed server data already carries the saved time, on error it falls back to the old one.
-  const [lastRemindedAt, setOptimisticRemindedAt] = useOptimistic(item.lastRemindedAt);
-  // Synchronous guard: `pending` only turns true after the next render, so a fast double click
-  // could still start two reminders.
-  const reminding = useRef(false);
+  const reminder = usePaymentReminder({
+    recordId: item.id,
+    lastRemindedAt: item.lastRemindedAt,
+    onError: setError,
+  });
+  const { lastRemindedAt } = reminder;
+  const busy = pending || reminder.pending;
 
   const isReview = item.status === "UNDER_REVIEW";
   const isUnpaid = item.status === "PENDING" || item.status === "REJECTED";
@@ -213,35 +212,6 @@ function QueueRow({
       notifyResult(result, "payment.approved");
       if (result?.error) setError(result.error);
     });
-  };
-
-  // The link itself opens WhatsApp (no preventDefault), so the browser treats it as a user
-  // navigation and does not block the new tab. This only records the reminder.
-  const remind = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (pending || reminding.current) {
-      event.preventDefault();
-      return;
-    }
-    reminding.current = true;
-    setError(null);
-    startTransition(async () => {
-      setOptimisticRemindedAt(new Date().toISOString());
-      try {
-        const result = await markReminderSentAction(item.id);
-        notifyResult(result, "reminder.marked");
-        if (result?.error) setError(result.error);
-      } finally {
-        reminding.current = false;
-      }
-    });
-  };
-
-  const remindWithoutPhone = () => {
-    toast.error(
-      `${item.memberName} no tiene WhatsApp registrado. Agrega un número para enviarle recordatorios.`,
-      { id: NO_PHONE_TOAST_ID },
-    );
-    setPhoneDialogOpen(true);
   };
 
   const whatsappUrl = isUnpaid
@@ -262,7 +232,7 @@ function QueueRow({
   return (
     <li
       className="flex flex-col gap-3 rounded-lg border p-4"
-      aria-busy={pending}
+      aria-busy={busy}
     >
       <div className="flex gap-3">
         <ReceiptThumb url={item.receiptUrl} label={label} />
@@ -325,15 +295,12 @@ function QueueRow({
           </Button>
         )}
         {item.status === "PENDING" && (
-          <ConfirmActionDialog
-            triggerLabel="Marcar pagado (efectivo)"
-            triggerVariant="default"
-            disabled={pending}
-            title="Marcar como pagado en efectivo"
-            description={`Confirmas que ${item.memberName} te pagó ${formatBob(item.amountBob)} por ${item.serviceName} sin comprobante. El miembro obtendrá acceso a las credenciales de este periodo.`}
-            confirmLabel="Sí, marcar pagado"
-            toastKey="payment.cash_paid"
-            onConfirm={() => validatePaymentAction(item.id, "APPROVED")}
+          <MarkPaidButton
+            recordId={item.id}
+            memberName={item.memberName}
+            serviceName={item.serviceName}
+            amountBob={item.amountBob}
+            disabled={busy}
           />
         )}
         {isReview && (
@@ -346,43 +313,18 @@ function QueueRow({
             memberName={item.memberName}
             groupPhone={item.memberGroupPhone}
             profilePhone={item.memberProfilePhone}
-            disabled={pending}
+            disabled={busy}
             open={phoneDialogOpen}
             onOpenChange={setPhoneDialogOpen}
           />
         )}
-        {isUnpaid && whatsappUrl && (
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className={pending ? "pointer-events-none opacity-50" : undefined}
-          >
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={remind}
-              aria-disabled={pending || undefined}
-              aria-label={`Recordar por WhatsApp a ${item.memberName}`}
-            >
-              <MessageCircle aria-hidden="true" />
-              Recordar por WhatsApp
-            </a>
-          </Button>
-        )}
-        {isUnpaid && !whatsappUrl && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={remindWithoutPhone}
-            disabled={pending}
-            aria-label={`Recordar por WhatsApp a ${item.memberName}`}
-          >
-            <MessageCircle aria-hidden="true" />
-            Recordar por WhatsApp
-          </Button>
+        {isUnpaid && (
+          <RemindWhatsAppButton
+            reminder={reminder}
+            whatsappUrl={whatsappUrl}
+            memberName={item.memberName}
+            onMissingPhone={() => setPhoneDialogOpen(true)}
+          />
         )}
       </div>
 
