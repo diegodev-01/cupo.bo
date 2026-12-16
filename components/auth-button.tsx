@@ -7,8 +7,10 @@ export async function AuthButton() {
   const user = await getUser();
 
   return user ? (
-    <div className="flex items-center gap-4">
-      Hola, {user.email}
+    <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-4 md:flex-none">
+      <span className="min-w-0 truncate" title={user.email}>
+        Hola, {user.email}
+      </span>
       <LogoutButton />
     </div>
   ) : (

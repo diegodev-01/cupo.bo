@@ -15,6 +15,7 @@ import {
   GuestAuthActions,
   LandingAuthActions,
 } from "@/components/LandingAuthActions";
+import { LandingNav } from "@/components/nav/landing-nav";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -90,8 +91,11 @@ export default function Home() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-b-foreground/10">
-        <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-5">
+        <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 py-2">
           <Wordmark />
+          <Suspense fallback={null}>
+            <LandingNav className="order-last w-full md:order-none md:w-auto" />
+          </Suspense>
           <div className="flex items-center gap-2 text-sm">
             <Suspense fallback={<div className="h-8 w-44" aria-hidden />}>
               <LandingAuthActions size="sm" />
