@@ -83,4 +83,6 @@ export type DashboardGroup = {
   collectedBob: number;
   unpaidCount: number;
   myPendingCount: number;
+  /** When the group was archived (soft deleted), or null. */
+  archivedAt: string | null;
 };

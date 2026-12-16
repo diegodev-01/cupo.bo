@@ -178,20 +178,32 @@ function toHistoryRow(r: FlatRecord): HistoryRow {
 
 export type GroupRole = "LEADER" | "MEMBER";
 
-export type MyGroup = { id: string; name: string; role: GroupRole };
+export type MyGroup = {
+  id: string;
+  name: string;
+  role: GroupRole;
+  /** When the group was archived (soft deleted), or null. */
+  archivedAt: string | null;
+};
 
 export type PaymentHistorySection = {
   group: { id: string; name: string };
   role: GroupRole;
+  /** The group is archived: its history is kept, but it takes no new billing. */
+  archived: boolean;
   rows: HistoryRow[];
 };
 
 type MembershipRow = {
   role: string;
-  groups: Embed<{ id: string; name: string }>;
+  groups: Embed<{ id: string; name: string; archived_at: string | null }>;
 };
 
-/** Groups the caller belongs to with their role in each, leaders first, then by name. */
+/**
+ * Groups the caller belongs to with their role in each, leaders first, then by name. Archived
+ * groups are included (with `archivedAt`): the payment history keeps them. Lists of live groups
+ * must filter on `archivedAt`.
+ */
 export async function loadMyGroups(
   db: Db,
   userId: string,
@@ -200,7 +212,7 @@ export async function loadMyGroups(
   // The explicit user_id filter is needed: RLS also lets members read the other members' rows.
   let query = db
     .from("group_members")
-    .select("role, groups!inner(id, name)")
+    .select("role, groups!inner(id, name, archived_at)")
     .eq("user_id", userId);
   if (opts?.groupId) query = query.eq("group_id", opts.groupId);
   const { data, error } = await query.returns<MembershipRow[]>();
@@ -210,7 +222,12 @@ export async function loadMyGroups(
     const group = one(m.groups);
     if (!group) return [];
     return [
-      { id: group.id, name: group.name, role: m.role === "LEADER" ? "LEADER" : "MEMBER" },
+      {
+        id: group.id,
+        name: group.name,
+        role: m.role === "LEADER" ? "LEADER" : "MEMBER",
+        archivedAt: group.archived_at ?? null,
+      },
     ];
   });
   return groups.sort(
@@ -221,7 +238,8 @@ export async function loadMyGroups(
 }
 
 /**
- * Payment history per group the caller belongs to. LEADER sections hold every member's records
+ * Payment history per group the caller belongs to, archived groups included (flagged with
+ * `archived`). LEADER sections hold every member's records
  * of the group; MEMBER sections hold only the caller's own (the query is also scoped to
  * `userId`, on top of RLS). `opts.groupId` restricts the result to that group, and yields no
  * sections when the caller is not a member of it.
@@ -242,6 +260,7 @@ export async function loadPaymentHistory(
       return {
         group: { id: g.id, name: g.name },
         role: g.role,
+        archived: g.archivedAt !== null,
         rows: records.map(toHistoryRow),
       };
     }),
@@ -253,10 +272,13 @@ export type RecentPayment = HistoryRow & {
   groupName: string;
   /** The caller's role in the group of this record. */
   role: GroupRole;
+  /** The group of this record is archived. */
+  archived: boolean;
 };
 
 /**
- * The most recent payment records across the caller's groups, newest period first. Same role
+ * The most recent payment records across the caller's groups (archived ones included, flagged
+ * with `archived`), newest period first. Same role
  * rules as loadPaymentHistory: in groups the caller leads, records of every member; in groups
  * the caller only belongs to, just their own (explicit `userId` filter, on top of RLS). Each
  * group is queried with `limit`, so no more than `limit` rows per group are read.
@@ -282,6 +304,7 @@ export async function loadRecentPayments(
           groupId: g.id,
           groupName: g.name,
           role: g.role,
+          archived: g.archivedAt !== null,
         } satisfies RecentPayment,
       }));
     }),
@@ -312,6 +335,7 @@ type SummaryRow = {
   collected_bob: number | string;
   unpaid_count: number | string;
   my_pending_count: number | string;
+  archived_at: string | null;
 };
 
 function toDashboardGroup(row: SummaryRow): DashboardGroup {
@@ -325,13 +349,15 @@ function toDashboardGroup(row: SummaryRow): DashboardGroup {
     collectedBob: Number(row.collected_bob),
     unpaidCount: Number(row.unpaid_count),
     myPendingCount: Number(row.my_pending_count),
+    archivedAt: row.archived_at ?? null,
   };
 }
 
 /**
  * The caller's groups with their billing summary, from a single get_my_dashboard_summary()
  * call. Memoized per request (`db` is the per-request client), so several sections of one page
- * can read it without repeating the call. Throws DataLoadError when the call fails.
+ * can read it without repeating the call. Throws DataLoadError when the call fails. Archived
+ * groups are included (see `archivedAt`): lists should use loadDashboardGroups() instead.
  */
 export const loadDashboardSummary = cache(
   async (db: Db): Promise<DashboardGroup[]> => {
@@ -340,6 +366,22 @@ export const loadDashboardSummary = cache(
     return ((data ?? []) as SummaryRow[]).map(toDashboardGroup);
   },
 );
+
+export type DashboardGroups = {
+  /** Groups that are not archived, as leader or member. The default lists show these. */
+  active: DashboardGroup[];
+  /** Archived groups the caller leads (they can restore them). Members never see archived groups here. */
+  archived: DashboardGroup[];
+};
+
+/** The summary split for the default lists. Throws DataLoadError when the call fails. */
+export async function loadDashboardGroups(db: Db): Promise<DashboardGroups> {
+  const groups = await loadDashboardSummary(db);
+  return {
+    active: groups.filter((g) => g.archivedAt === null),
+    archived: groups.filter((g) => g.archivedAt !== null && g.role === "LEADER"),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Leader
@@ -592,6 +634,8 @@ export type CatalogService = {
   seatsUsed: number;
   maxSeats: number;
   subscriptionId: string | null;
+  /** False when the group is archived: nobody can subscribe to its services. */
+  subscribable: boolean;
 };
 
 export type MemberRecord = {
@@ -646,7 +690,7 @@ export async function loadMemberData(
   groupId: string,
   today: string,
 ) {
-  const [catalogRes, seats, subsRes, records, fx] = await Promise.all([
+  const [catalogRes, groupRes, seats, subsRes, records, fx] = await Promise.all([
     db
       .from("group_services")
       .select("id, name, price_per_seat_usd, max_seats, billing_day")
@@ -654,6 +698,11 @@ export async function loadMemberData(
       .eq("is_active", true)
       .order("created_at", { ascending: true })
       .returns<CatalogRow[]>(),
+    db
+      .from("groups")
+      .select("archived_at")
+      .eq("id", groupId)
+      .maybeSingle<{ archived_at: string | null }>(),
     loadSeatCounts(db, groupId),
     db
       .from("service_subscriptions")
@@ -669,7 +718,9 @@ export async function loadMemberData(
     getTodayExchangeRate(),
   ]);
   check("catalog", catalogRes.error);
+  check("group", groupRes.error);
   check("subscriptions", subsRes.error);
+  const archived = (groupRes.data?.archived_at ?? null) !== null;
 
   const subs = (subsRes.data ?? []).flatMap((s) => {
     const service = one(s.group_services);
@@ -709,6 +760,7 @@ export async function loadMemberData(
       seatsUsed: seats.get(s.id) ?? 0,
       maxSeats: s.max_seats,
       subscriptionId: subscriptionByService.get(s.id) ?? null,
+      subscribable: !archived,
     };
   });
 
@@ -747,6 +799,7 @@ export async function loadMemberData(
   });
 
   return {
+    archived,
     catalog,
     subscriptions,
     rate: fx,

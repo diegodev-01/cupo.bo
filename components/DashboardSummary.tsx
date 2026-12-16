@@ -4,7 +4,7 @@ import {
   LeaderGroupCard,
   MemberGroupCard,
 } from "@/components/GroupSummaryCards";
-import { DataLoadError, loadDashboardSummary } from "@/lib/billing/queries";
+import { DataLoadError, loadDashboardGroups } from "@/lib/billing/queries";
 import type { DashboardGroup } from "@/lib/billing/types";
 
 const GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3";
@@ -18,7 +18,7 @@ export async function DashboardSummary() {
 
   let groups: DashboardGroup[];
   try {
-    groups = await loadDashboardSummary(db);
+    groups = (await loadDashboardGroups(db)).active;
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (

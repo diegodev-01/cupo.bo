@@ -59,8 +59,19 @@ function CatalogCard({ service }: { service: CatalogService }) {
             onConfirm={() => unsubscribeFromServiceAction(service.subscriptionId!)}
           />
         ) : (
-          <Button type="button" size="sm" onClick={join} disabled={full || pending}>
-            {full ? "Sin cupos" : pending ? "Uniéndome..." : "Unirme"}
+          <Button
+            type="button"
+            size="sm"
+            onClick={join}
+            disabled={full || pending || !service.subscribable}
+          >
+            {!service.subscribable
+              ? "Grupo archivado"
+              : full
+                ? "Sin cupos"
+                : pending
+                  ? "Uniéndome..."
+                  : "Unirme"}
           </Button>
         )}
         <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">

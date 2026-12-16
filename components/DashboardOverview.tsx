@@ -30,7 +30,7 @@ import { requireUser } from "@/lib/auth";
 import { formatDay, formatPeriodLabel } from "@/lib/billing/format";
 import {
   DataLoadError,
-  loadDashboardSummary,
+  loadDashboardGroups,
   loadRecentPayments,
 } from "@/lib/billing/queries";
 import type { DashboardGroup } from "@/lib/billing/types";
@@ -396,7 +396,7 @@ export async function DashboardOverview() {
 
   let groups: DashboardGroup[];
   try {
-    groups = await loadDashboardSummary(db);
+    groups = (await loadDashboardGroups(db)).active;
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (

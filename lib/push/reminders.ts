@@ -16,6 +16,7 @@ type ServiceEmbed = {
   name: string;
   group_id: string;
   billing_day: number;
+  groups: { archived_at: string | null } | { archived_at: string | null }[] | null;
 };
 type SubscriptionEmbed = {
   user_id: string;
@@ -38,6 +39,7 @@ function one<T>(value: T | T[] | null | undefined): T | null {
  * has refreshed `needs_reminder`. Sends one push per current-period record that is flagged,
  * unpaid (PENDING or REJECTED) and belongs to an ACTIVE subscription, at most once per La Paz
  * day (`last_push_reminded_on`). Returns how many records reached at least one device.
+ * Records of archived groups are skipped.
  * It never throws: the cron must succeed even when push is off or broken.
  *
  * `needs_reminder` is only refreshed for current-period records, so a flag left on an old
@@ -52,7 +54,7 @@ export async function sendDailyPushReminders(today: string): Promise<number> {
       .from("payment_records")
       .select(
         "id, period_start, due_date, amount_bob, " +
-          "service_subscriptions!inner(user_id, group_services!inner(name, group_id, billing_day))",
+          "service_subscriptions!inner(user_id, group_services!inner(name, group_id, billing_day, groups(archived_at)))",
       )
       .eq("needs_reminder", true)
       .in("status", ["PENDING", "REJECTED"])
@@ -70,6 +72,8 @@ export async function sendDailyPushReminders(today: string): Promise<number> {
       const sub = one(row.service_subscriptions);
       const service = one(sub?.group_services);
       if (!sub || !service) continue;
+      // Archived groups send no reminders (the billing cycle also clears their flags).
+      if (one(service.groups)?.archived_at) continue;
       if (row.period_start !== currentPeriodStart(service.billing_day, today)) continue;
 
       const payload = buildPaymentReminderPayload(
