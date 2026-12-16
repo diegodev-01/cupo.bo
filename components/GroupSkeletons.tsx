@@ -56,22 +56,26 @@ export function LeaderDashboardSkeleton() {
   );
 }
 
+/** Mirrors MemberGroupDashboard: subscription cards, history button, then other services. */
 export function MemberDashboardSkeleton() {
   return (
     <div role="status" aria-label="Cargando tu grupo" className={STACK}>
       <GroupHeaderSkeleton />
       <SectionSkeleton>
-        <div className={GRID}>
-          <CardSkeleton className="h-36" />
-          <CardSkeleton className="h-36" />
-          <CardSkeleton className="hidden h-36 lg:block" />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <CardSkeleton className="h-28" />
+          <CardSkeleton className="hidden h-28 lg:block" />
         </div>
       </SectionSkeleton>
       <SectionSkeleton>
-        <CardSkeleton className="h-56" />
+        <Skeleton className="h-9 w-48 rounded-md" />
       </SectionSkeleton>
       <SectionSkeleton>
-        <Skeleton className="h-9 w-48 rounded-md" />
+        <div className={GRID}>
+          <CardSkeleton className="h-24" />
+          <CardSkeleton className="h-24" />
+          <CardSkeleton className="hidden h-24 lg:block" />
+        </div>
       </SectionSkeleton>
     </div>
   );

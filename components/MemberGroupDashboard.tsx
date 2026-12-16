@@ -3,6 +3,7 @@ import { MemberArchivedGroupBanner } from "@/components/ArchivedGroupBanner";
 import { FocusRefresh } from "@/components/FocusRefresh";
 import { GroupHeader } from "@/components/GroupHeader";
 import { MemberGroupOptionsMenu } from "@/components/GroupOptionsMenu";
+import { PaymentDetailProvider } from "@/components/PaymentDetailProvider";
 import { ServiceCatalog } from "@/components/ServiceCatalog";
 import { SubscriptionPaymentCard } from "@/components/SubscriptionPaymentCard";
 import { buttonVariants } from "@/components/ui/button";
@@ -63,70 +64,97 @@ export async function MemberGroupDashboard({
   }
 
   const rateDate = formatRateDate(data.rate.effectiveDate ?? data.rate.rateDate);
+  const otherServices = data.catalog.filter((s) => s.subscriptionId === null);
+  const leaveGroup = data.archived
+    ? undefined // The banner of an archived group already offers to leave.
+    : { groupId, groupName, underReviewCount: data.underReviewCount };
 
   return (
-    <div className="flex flex-col gap-8 md:gap-10">
-      <FocusRefresh />
+    <PaymentDetailProvider>
+      <div className="flex flex-col gap-8 md:gap-10">
+        <FocusRefresh />
 
-      <GroupHeader
-        groupName={groupName}
-        role="MEMBER"
-        archived={data.archived}
-        // The banner of an archived group already offers to leave.
-        actions={
-          data.archived ? undefined : (
-            <MemberGroupOptionsMenu
-              groupId={groupId}
-              groupName={groupName}
-              underReviewCount={data.underReviewCount}
-            />
-          )
-        }
-      />
-
-      {data.archived && (
-        <MemberArchivedGroupBanner
-          groupId={groupId}
+        <GroupHeader
           groupName={groupName}
-          underReviewCount={data.underReviewCount}
+          role="MEMBER"
+          archived={data.archived}
+          actions={
+            data.archived ? undefined : (
+              <MemberGroupOptionsMenu
+                groupId={groupId}
+                groupName={groupName}
+                underReviewCount={data.underReviewCount}
+              />
+            )
+          }
         />
-      )}
 
-      <Section
-        id="catalog"
-        title="Servicios disponibles"
-        description={`Los montos en Bs. son aproximados (1 USD = Bs. ${data.rate.rate.toFixed(2)}${
-          rateDate ? `, ${data.rate.isFallback ? "referencial, " : ""}${rateDate}` : ""
-        }). Tu cobro fija el tipo de cambio del día en que se genera.`}
-      >
-        <ServiceCatalog services={data.catalog} />
-      </Section>
-
-      <Section id="subscriptions" title="Mis suscripciones">
-        {data.subscriptions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Aún no estás suscrito a ningún servicio. Únete a uno de los
-            disponibles para ver tu cobro y las credenciales.
-          </p>
-        ) : (
-          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {data.subscriptions.map((sub) => (
-              <li key={sub.subscriptionId}>
-                <SubscriptionPaymentCard sub={sub} />
-              </li>
-            ))}
-          </ul>
+        {data.archived && (
+          <MemberArchivedGroupBanner
+            groupId={groupId}
+            groupName={groupName}
+            underReviewCount={data.underReviewCount}
+          />
         )}
-      </Section>
 
-      <Section id="history" title="Mi historial de pagos">
-        <Link
-          href={`/dashboard/payments?group=${groupId}`}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
+        <Section id="subscriptions" title="Mis suscripciones">
+          {data.subscriptions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aún no estás suscrito a ningún servicio.{" "}
+              {data.archived
+                ? "Este grupo está archivado y no admite nuevas suscripciones."
+                : "Elige uno en «Otros servicios del grupo», más abajo, para ver tu cobro y las credenciales."}
+            </p>
+          ) : (
+            <ul className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+              {data.subscriptions.map((sub) => (
+                <li key={sub.subscriptionId}>
+                  <SubscriptionPaymentCard sub={sub} leaveGroup={leaveGroup} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section id="history" title="Mi historial de pagos">
+          <Link
+            href={`/dashboard/payments?group=${groupId}`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Ver historial de pagos
+          </Link>
+        </Section>
+
+        <Section
+          id="catalog"
+          title="Otros servicios del grupo"
+          description={
+            data.archived
+              ? undefined
+              : `Los montos en Bs. son aproximados (1 USD = Bs. ${data.rate.rate.toFixed(2)}${
+                  rateDate
+                    ? `, ${data.rate.isFallback ? "referencial, " : ""}${rateDate}`
+                    : ""
+                }). Tu cobro fija el tipo de cambio del día en que se genera.`
+          }
         >
-          Ver historial de pagos
-        </Link>
-      </Section>
-    </div>
+          {data.archived ? (
+            <p className="text-sm text-muted-foreground">
+              Este grupo está archivado: ya no admite nuevas suscripciones.
+            </p>
+          ) : data.catalog.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              El líder aún no ha publicado servicios disponibles en este grupo.
+            </p>
+          ) : otherServices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Ya estás suscrito a todos los servicios de este grupo.
+            </p>
+          ) : (
+            <ServiceCatalog services={otherServices} />
+          )}
+        </Section>
+      </div>
+    </PaymentDetailProvider>
   );
 }

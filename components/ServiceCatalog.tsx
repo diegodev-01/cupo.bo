@@ -1,24 +1,23 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import {
-  subscribeToServiceAction,
-  unsubscribeFromServiceAction,
-} from "@/app/actions/payments";
-import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
-import { Badge } from "@/components/ui/badge";
+import { subscribeToServiceAction } from "@/app/actions/payments";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CatalogService } from "@/lib/billing/queries";
 import { formatBob, formatUsd } from "@/lib/fx/format";
 import { notifyResult } from "@/lib/notify";
 
-function CatalogCard({ service }: { service: CatalogService }) {
+function seatsLabel(left: number) {
+  if (left <= 0) return "Sin cupos";
+  return left === 1 ? "1 cupo libre" : `${left} cupos libres`;
+}
+
+function CatalogRow({ service }: { service: CatalogService }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const subscribed = service.subscriptionId !== null;
-  const full = service.seatsUsed >= service.maxSeats;
+  const seatsLeft = service.maxSeats - service.seatsUsed;
+  const full = seatsLeft <= 0;
 
   const join = () => {
     setError(null);
@@ -30,72 +29,51 @@ function CatalogCard({ service }: { service: CatalogService }) {
   };
 
   return (
-    <Card className="h-full" aria-busy={pending}>
-      <CardHeader className="space-y-2 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <CardTitle className="break-words text-base">{service.name}</CardTitle>
-          {subscribed && <Badge variant="secondary">Suscrito</Badge>}
+    <div
+      aria-busy={pending}
+      className="flex h-full flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <p className="break-words text-base font-semibold">{service.name}</p>
+          <p className="text-sm tabular-nums">
+            {formatUsd(service.priceUsd)}
+            <span className="ml-2 text-muted-foreground">
+              ≈ {formatBob(service.approxBob)}
+            </span>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {seatsLabel(seatsLeft)} · {service.seatsUsed} de {service.maxSeats} · cobro el
+            día {service.billingDay}
+          </p>
         </div>
-        <p className="text-lg font-semibold tabular-nums">
-          {formatUsd(service.priceUsd)}
-          <span className="ml-2 text-sm font-normal text-muted-foreground">
-            ≈ {formatBob(service.approxBob)}
-          </span>
-        </p>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 p-4 pt-0">
-        <p className="text-sm text-muted-foreground">
-          Cobro el día {service.billingDay} · {service.seatsUsed} de{" "}
-          {service.maxSeats} cupos
-        </p>
-        {subscribed ? (
-          <ConfirmActionDialog
-            triggerLabel="Salir"
-            title={`Salir de ${service.name}`}
-            description="Si sales perderás el acceso a las credenciales de este servicio y se cancelará tu cobro pendiente sin comprobante. Tu historial de pagos se conserva. Podrás volver a unirte si hay cupos."
-            confirmLabel="Sí, salir"
-            destructive
-            toastKey="subscription.cancelled"
-            onConfirm={() => unsubscribeFromServiceAction(service.subscriptionId!)}
-          />
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            onClick={join}
-            disabled={full || pending || !service.subscribable}
-          >
-            {!service.subscribable
-              ? "Grupo archivado"
-              : full
-                ? "Sin cupos"
-                : pending
-                  ? "Uniéndome..."
-                  : "Unirme"}
-          </Button>
-        )}
-        <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      </CardContent>
-    </Card>
+        <Button
+          type="button"
+          size="sm"
+          onClick={join}
+          disabled={full || pending || !service.subscribable}
+          aria-label={full || pending ? undefined : `Unirme a ${service.name}`}
+        >
+          {full ? "Sin cupos" : pending ? "Uniéndome..." : "Unirme"}
+        </Button>
+      </div>
+      <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
+        {error}
+      </p>
+    </div>
   );
 }
 
-/** Active services of the group with seats left, and the join / leave actions. */
+/**
+ * Services of the group the member has not joined yet, with seats left and the join action.
+ * Pass only unsubscribed services: the subscribed ones live in "Mis suscripciones".
+ */
 export function ServiceCatalog({ services }: { services: CatalogService[] }) {
-  if (services.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        El líder aún no ha publicado servicios disponibles en este grupo.
-      </p>
-    );
-  }
   return (
-    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {services.map((s) => (
         <li key={s.id}>
-          <CatalogCard service={s} />
+          <CatalogRow service={s} />
         </li>
       ))}
     </ul>
