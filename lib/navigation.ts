@@ -1,4 +1,5 @@
 import { House, Receipt, Users, type LucideIcon } from "lucide-react";
+import type { CSSProperties } from "react";
 
 /**
  * How a nav item decides it is active for a given pathname.
@@ -68,9 +69,26 @@ export function isNavItemActive(
 }
 
 /**
- * Space the fixed bar occupies below the md breakpoint (4rem of tabs plus the bottom safe area).
- * Use it as bottom padding on layouts that render the bar. Kept as a literal so Tailwind
- * can see the classes. Lives here (not in the client component) so server components can read it.
+ * Height of the fixed bottom tab bar (below the md breakpoint), excluding the bottom safe area.
+ * The single source of truth: a layout that renders the bar sets it as the CSS variable
+ * `--bottom-tab-bar-height` via BOTTOM_TAB_BAR_STYLE, and both classes below read that variable.
+ * Tailwind cannot interpolate constants into class names, so the class strings stay literal and
+ * only the variable carries the value.
+ */
+export const BOTTOM_TAB_BAR_HEIGHT = "4rem";
+
+/** Put on the same element as (or an ancestor of) the bar and BOTTOM_TAB_BAR_PADDING_CLASS. */
+export const BOTTOM_TAB_BAR_STYLE = {
+  "--bottom-tab-bar-height": BOTTOM_TAB_BAR_HEIGHT,
+} as CSSProperties;
+
+/** Height of the tab list inside the bar. */
+export const BOTTOM_TAB_BAR_HEIGHT_CLASS = "h-[var(--bottom-tab-bar-height)]";
+
+/**
+ * Space the fixed bar occupies below the md breakpoint (the bar height plus the bottom safe area).
+ * Use it as bottom padding on layouts that render the bar. Lives here (not in the client
+ * component) so server components can read it.
  */
 export const BOTTOM_TAB_BAR_PADDING_CLASS =
-  "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0";
+  "pb-[calc(var(--bottom-tab-bar-height)+env(safe-area-inset-bottom))] md:pb-0";

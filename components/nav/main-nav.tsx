@@ -14,7 +14,7 @@ export function MainNav({ className }: { className?: string }) {
 
   return (
     <nav aria-label="Principal" className={cn("min-w-0", className)}>
-      <ul className="flex flex-wrap items-center gap-x-1 gap-y-1">
+      <ul className="flex flex-wrap items-center gap-1">
         {NAV_ITEMS.map((item) => {
           const active = isNavItemActive(pathname, item);
           const Icon = item.icon;
@@ -25,10 +25,10 @@ export function MainNav({ className }: { className?: string }) {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2 sm:px-3",
+                  "flex h-9 items-center gap-2 rounded-md px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                   active
                     ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:text-foreground",
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
                 <Icon aria-hidden className="size-4 shrink-0" />
