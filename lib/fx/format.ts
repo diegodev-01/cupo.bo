@@ -2,8 +2,21 @@ export function formatUsd(n: number) {
   return `$${n.toFixed(2)}`;
 }
 
+/**
+ * Rounds a Bs amount up to whole Bs. The value is first normalized to cents (the precision
+ * stored in payment_records.amount_bob, numeric(12,2)), so float noise such as 45.0000001
+ * does not become 46.
+ *
+ * Amounts are never negative (prices and payments), so negatives are not handled specially:
+ * Math.ceil would round them toward zero, not away from it.
+ */
+export function ceilBob(n: number) {
+  return Math.ceil(Math.round(n * 100) / 100);
+}
+
+/** Whole Bs, rounded up (see ceilBob). Does not touch stored amounts. */
 export function formatBob(n: number) {
-  return `Bs. ${n.toFixed(2).replace(/\d+(\.\d+)?/, (match) => Math.ceil(parseFloat(match)).toString())}`;
+  return `Bs. ${ceilBob(n)}`;
 }
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;

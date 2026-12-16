@@ -32,7 +32,7 @@ import {
   loadRecentPayments,
 } from "@/lib/billing/queries";
 import type { DashboardGroup } from "@/lib/billing/types";
-import { formatBob, formatUsd } from "@/lib/fx/format";
+import { ceilBob, formatBob, formatUsd } from "@/lib/fx/format";
 import { cn } from "@/lib/utils";
 
 const PATH = "/dashboard";
@@ -112,8 +112,9 @@ function StatCards({
       {
         key: "collected",
         label: "Cobrado este periodo",
-        value: formatBob(sum(led, (g) => g.collectedBob)),
-        caption: `de ${formatBob(sum(led, (g) => g.expectedBob))}`,
+        // Sum of the per-group amounts as the group cards show them (each rounded up).
+        value: formatBob(sum(led, (g) => ceilBob(g.collectedBob))),
+        caption: `de ${formatBob(sum(led, (g) => ceilBob(g.expectedBob)))}`,
         Icon: Banknote,
       },
       {

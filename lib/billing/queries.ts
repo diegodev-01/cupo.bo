@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
+import { ceilBob } from "@/lib/fx/format";
 import type { createClient } from "@/lib/backend/server";
 import { signQrUrls, signReceiptUrls } from "@/lib/storage/access";
 import { currentPeriodStart } from "@/lib/billing/format";
@@ -387,6 +388,7 @@ export async function loadDashboardGroups(db: Db): Promise<DashboardGroups> {
 // Leader
 // ---------------------------------------------------------------------------
 
+/** Bs fields are sums of per-record amounts rounded up to whole Bs (see ceilBob). */
 export type ServiceCollection = {
   serviceId: string;
   serviceName: string;
@@ -452,7 +454,9 @@ function summarize(
       if (r.serviceId !== s.id || r.row.period_start !== periodStart) continue;
       if (r.subStatus !== "ACTIVE" && r.row.status !== "APPROVED") continue;
       const usd = Number(r.row.amount_usd);
-      const bob = Number(r.row.amount_bob);
+      // Each record is rounded up to whole Bs before summing, so a displayed total equals
+      // the sum of the displayed amounts of its records.
+      const bob = ceilBob(Number(r.row.amount_bob));
       c.expectedUsd += usd;
       c.expectedBob += bob;
       c.expectedCount += 1;
@@ -755,7 +759,7 @@ export async function loadMemberData(
       id: s.id,
       name: s.name,
       priceUsd,
-      approxBob: priceUsd * fx.rate,
+      approxBob: ceilBob(priceUsd * fx.rate),
       billingDay: s.billing_day,
       seatsUsed: seats.get(s.id) ?? 0,
       maxSeats: s.max_seats,
