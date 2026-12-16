@@ -15,6 +15,8 @@ export const SUCCESS_MESSAGES = {
   "reminder.marked": "Recordatorio registrado.",
   "profile.updated": "Perfil actualizado.",
   "member.phone_updated": "Teléfono del miembro actualizado.",
+  "push.enabled": "Notificaciones activadas.",
+  "push.disabled": "Notificaciones desactivadas.",
 } as const;
 
 export type ToastKey = keyof typeof SUCCESS_MESSAGES;

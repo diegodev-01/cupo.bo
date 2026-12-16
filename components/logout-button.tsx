@@ -1,7 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { deletePushSubscriptionAction } from "@/app/actions/push";
 import { createClient } from "@/lib/backend/client";
+import { isPushSupported } from "@/lib/push/client";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +17,39 @@ import {
 import { useRouter } from "next/navigation";
 
 const LOGOUT_ERROR = "No se pudo cerrar la sesión. Inténtalo de nuevo.";
+
+// Upper bound for the push cleanup before signing out: logout must never wait on it for long.
+const PUSH_CLEANUP_TIMEOUT_MS = 3000;
+
+/**
+ * Privacy on shared devices: the next person to use this browser must not get the previous
+ * account's notifications. Removes this browser's push subscription from the server and from
+ * the browser. Best effort: it never throws and never takes longer than the timeout.
+ */
+async function removePushSubscription(): Promise<void> {
+  const cleanup = async () => {
+    if (!isPushSupported()) return;
+    // getRegistration() resolves right away (unlike `ready`, which waits for a worker).
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return;
+    // Server first: it needs the endpoint and still has the session.
+    await deletePushSubscriptionAction(subscription.endpoint).catch(() => {});
+    await subscription.unsubscribe().catch(() => {});
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, PUSH_CLEANUP_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([cleanup(), timeout]);
+  } catch {
+    // Ignored on purpose.
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Header button that asks for confirmation in a Dialog before signing out. A custom
@@ -32,6 +67,7 @@ export function LogoutButton() {
     setError(null);
     setPending(true);
     try {
+      await removePushSubscription();
       const backend = createClient();
       const result = await backend.auth.signOut();
       if (result?.error) {

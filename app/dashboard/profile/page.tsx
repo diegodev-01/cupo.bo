@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { ProfileForm } from "@/components/ProfileForm";
+import { PushToggle } from "@/components/pwa/push-toggle";
 import { ProfileSkeleton } from "@/components/skeletons";
 import { requireUser } from "@/lib/auth";
 import { loadOwnProfile } from "@/lib/profile";
@@ -34,6 +35,7 @@ export default function ProfilePage() {
       <Suspense fallback={<ProfileSkeleton />}>
         <ProfileContent />
       </Suspense>
+      <PushToggle />
     </div>
   );
 }
