@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useState, useTransition } from "react";
-import { ChevronDown, KeyRound, Pencil, Plus } from "lucide-react";
+import { ChevronDown, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
+import { deleteServicePermanentlyAction } from "@/app/actions/group-lifecycle";
 import { updateServiceAction } from "@/app/actions/groups";
 import { CreateServiceForm } from "@/components/CreateServiceForm";
 import { CredentialsForm } from "@/components/CredentialsForm";
 import { EditServiceForm } from "@/components/EditServiceForm";
+import { TypedConfirmDialog } from "@/components/TypedConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -128,16 +130,26 @@ function ServiceCard({
           </dl>
 
           {!archived && (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id={`active-${service.id}`}
-                checked={service.isActive}
-                disabled={pending}
-                onCheckedChange={(v) => toggleActive(v === true)}
-              />
-              <Label htmlFor={`active-${service.id}`}>
-                Servicio activo (acepta suscriptores y genera cobros)
-              </Label>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id={`active-${service.id}`}
+                  checked={service.isActive}
+                  disabled={pending}
+                  aria-describedby={`active-hint-${service.id}`}
+                  onCheckedChange={(v) => toggleActive(v === true)}
+                />
+                <Label htmlFor={`active-${service.id}`}>
+                  Servicio activo (acepta suscriptores y genera cobros)
+                </Label>
+              </div>
+              <p
+                id={`active-hint-${service.id}`}
+                className="text-xs text-muted-foreground"
+              >
+                Para dejar de cobrar sin perder el historial de pagos, desactívalo
+                en lugar de eliminarlo.
+              </p>
             </div>
           )}
 
@@ -189,6 +201,36 @@ function ServiceCard({
                   />
                 )}
               </FormDialog>
+              <TypedConfirmDialog
+                triggerLabel={
+                  <>
+                    <Trash2 aria-hidden="true" />
+                    Eliminar servicio
+                  </>
+                }
+                triggerVariant="outline"
+                triggerClassName="text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
+                title="Eliminar servicio permanentemente"
+                description={
+                  <>
+                    Vas a eliminar <strong className="break-words">{service.name}</strong>{" "}
+                    para siempre. Si solo quieres dejar de cobrarlo, desactívalo: se
+                    conserva el historial de pagos.
+                  </>
+                }
+                consequences={
+                  <ul>
+                    <li>El servicio y sus credenciales.</li>
+                    <li>La suscripción de cada miembro a este servicio.</li>
+                    <li>Todos los registros de pago de este servicio.</li>
+                    <li>Los comprobantes y el código QR subidos.</li>
+                  </ul>
+                }
+                confirmText={service.name}
+                confirmLabel="Eliminar para siempre"
+                toastKey="service.deleted"
+                onConfirm={() => deleteServicePermanentlyAction(service.id)}
+              />
             </div>
           )}
           <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
