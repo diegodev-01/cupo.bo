@@ -24,6 +24,40 @@ export type HistoryRow = {
   reviewedAt: string | null;
 };
 
+/**
+ * One payment record as the detail dialog shows it (serializable, so it travels as JSON from
+ * GET /api/payments/[recordId]). It never carries service credentials.
+ */
+export type PaymentDetail = {
+  id: string;
+  groupId: string;
+  groupName: string;
+  groupArchived: boolean;
+  serviceName: string;
+  periodStart: string;
+  dueDate: string;
+  /** PENDING or REJECTED and past its due date. */
+  overdue: boolean;
+  amountBob: number;
+  amountUsd: number;
+  rate: number;
+  status: PaymentStatus;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  memberName: string;
+  /** The payment belongs to the caller's own subscription. */
+  isMine: boolean;
+  /** The caller leads the group of this payment. */
+  isLeader: boolean;
+  /** The caller can upload a receipt now (see getPaymentDetail). */
+  canPay: boolean;
+  /** Signed, short-lived URL of the receipt. */
+  receiptUrl: string | null;
+  /** Signed, short-lived URLs of the leader's payment QR. Only present when `canPay`. */
+  qr: { viewUrl: string; downloadUrl: string } | null;
+};
+
 /** Where the phone used to remind a member comes from. */
 export type MemberPhoneSource = "profile" | "group";
 

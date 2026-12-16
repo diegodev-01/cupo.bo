@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useOpenPayment } from "@/components/PaymentDetailProvider";
 import { PaymentStatusBadge, paymentStatusLabel } from "@/components/PaymentStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,7 @@ import {
   type PaymentStatus,
 } from "@/lib/billing/types";
 import { formatBob, formatUsd } from "@/lib/fx/format";
+import { cn } from "@/lib/utils";
 
 const SELECT_CLASS =
   "h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -76,21 +78,39 @@ function Dates({ row }: { row: HistoryRow }) {
   );
 }
 
+const ROW_FOCUS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** "Pagar" chip on the caller's own unpaid rows. Decorative: the button name says "Ver detalle". */
+function PayHint() {
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
+      Pagar
+    </span>
+  );
+}
+
 /**
  * Payment history with status, service and (optionally) member filters. Shows the first
- * `collapsedCount` rows until expanded. A table from md up, stacked cards on mobile.
+ * `collapsedCount` rows until expanded. A table from md up, stacked cards on mobile. Each row
+ * opens the payment detail dialog (see PaymentDetailProvider). `viewerId` is the signed-in user,
+ * used to mark their own unpaid payments with "Pagar" (leaders approve theirs from the group
+ * panel, so `showMember` rows get no hint).
  */
 export function PaymentHistoryTable({
   rows,
   showMember = false,
   collapsedCount = 8,
   idPrefix = "history",
+  viewerId,
 }: {
   rows: HistoryRow[];
   showMember?: boolean;
   collapsedCount?: number;
   idPrefix?: string;
+  viewerId?: string;
 }) {
+  const openPayment = useOpenPayment();
   const [status, setStatus] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [memberId, setMemberId] = useState("");
@@ -117,6 +137,15 @@ export function PaymentHistoryTable({
   );
   const visible = expanded ? filtered : filtered.slice(0, collapsedCount);
   const hidden = filtered.length - visible.length;
+
+  const needsPayment = (r: HistoryRow) =>
+    !showMember &&
+    r.memberId === viewerId &&
+    (r.status === "PENDING" || r.status === "REJECTED");
+  const openLabel = (r: HistoryRow) =>
+    `Ver detalle del pago de ${r.serviceName} · ${formatPeriodLabel(r.periodStart)}${
+      showMember ? ` · ${r.memberName}` : ""
+    }`;
 
   if (rows.length === 0) {
     return (
@@ -175,27 +204,42 @@ export function PaymentHistoryTable({
           {/* Mobile: stacked cards */}
           <ul className="flex flex-col gap-3 md:hidden">
             {visible.map((r) => (
-              <li key={r.id} className="rounded-lg border p-3 text-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="break-words font-medium">{r.serviceName}</p>
-                    <p className="break-words text-muted-foreground">
-                      {formatPeriodLabel(r.periodStart)}
-                      {showMember && ` · ${r.memberName}`}
-                    </p>
-                  </div>
-                  <PaymentStatusBadge status={r.status} />
-                </div>
-                <p className="mt-2">
-                  {formatUsd(r.amountUsd)} · {formatBob(r.amountBob)}
-                  <span className="text-muted-foreground">
-                    {" "}
-                    (TC {r.rate.toFixed(2)})
+              <li key={r.id}>
+                <button
+                  type="button"
+                  aria-label={openLabel(r)}
+                  onClick={() => openPayment(r.id)}
+                  className={cn(
+                    "block w-full rounded-lg border p-3 text-left text-sm transition-colors hover:bg-muted/50",
+                    ROW_FOCUS,
+                  )}
+                >
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="block min-w-0">
+                      <span className="block break-words font-medium">
+                        {r.serviceName}
+                      </span>
+                      <span className="block break-words text-muted-foreground">
+                        {formatPeriodLabel(r.periodStart)}
+                        {showMember && ` · ${r.memberName}`}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      <PaymentStatusBadge status={r.status} />
+                      {needsPayment(r) && <PayHint />}
+                    </span>
                   </span>
-                </p>
-                <p className="mt-1 flex flex-col text-xs text-muted-foreground">
-                  <Dates row={r} />
-                </p>
+                  <span className="mt-2 block">
+                    {formatUsd(r.amountUsd)} · {formatBob(r.amountBob)}
+                    <span className="text-muted-foreground">
+                      {" "}
+                      (TC {r.rate.toFixed(2)})
+                    </span>
+                  </span>
+                  <span className="mt-1 flex flex-col text-xs text-muted-foreground">
+                    <Dates row={r} />
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
@@ -220,8 +264,32 @@ export function PaymentHistoryTable({
               </thead>
               <tbody>
                 {visible.map((r) => (
-                  <tr key={r.id} className="border-b last:border-0 align-top">
-                    <td className="py-2 pr-3 capitalize">{formatPeriodLabel(r.periodStart)}</td>
+                  <tr
+                    key={r.id}
+                    onClick={() => {
+                      // Do not open the dialog when the click ends a text selection.
+                      if (window.getSelection()?.toString()) return;
+                      openPayment(r.id);
+                    }}
+                    className="cursor-pointer border-b align-top transition-colors last:border-0 hover:bg-muted/50"
+                  >
+                    <td className="py-2 pr-3">
+                      <button
+                        type="button"
+                        aria-label={openLabel(r)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPayment(r.id);
+                        }}
+                        className={cn(
+                          "flex items-center gap-2 rounded-sm text-left capitalize underline-offset-4 hover:underline",
+                          ROW_FOCUS,
+                        )}
+                      >
+                        {formatPeriodLabel(r.periodStart)}
+                        {needsPayment(r) && <PayHint />}
+                      </button>
+                    </td>
                     <td className="py-2 pr-3">{r.serviceName}</td>
                     {showMember && <td className="py-2 pr-3">{r.memberName}</td>}
                     <td className="py-2 pr-3 text-right tabular-nums">{formatUsd(r.amountUsd)}</td>

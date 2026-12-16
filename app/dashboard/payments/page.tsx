@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { PaymentDetailProvider } from "@/components/PaymentDetailProvider";
 import { PaymentHistoryTable } from "@/components/PaymentHistoryTable";
 import { PaymentHistorySkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
@@ -64,11 +65,16 @@ async function PaymentHistoryContent({
 }: {
   searchParams: SearchParams;
 }) {
-  const { group: rawGroup } = await searchParams;
+  const { group: rawGroup, pago: rawPago } = await searchParams;
   const requested = Array.isArray(rawGroup) ? rawGroup[0] : rawGroup;
+  const pago = Array.isArray(rawPago) ? rawPago[0] : rawPago;
 
+  // Keeps the deep link (?pago=) through the login redirect.
+  const next = new URLSearchParams();
+  if (requested) next.set("group", requested);
+  if (pago) next.set("pago", pago);
   const { db, user } = await requireUser(
-    requested ? `${PATH}?group=${encodeURIComponent(requested)}` : PATH,
+    next.size ? `${PATH}?${next.toString()}` : PATH,
   );
 
   // Only a well-formed id is sent to the database; the user's own group list decides
@@ -110,47 +116,50 @@ async function PaymentHistoryContent({
   const selectedId = notFound ? null : (candidate ?? null);
 
   return (
-    <div className="flex flex-col gap-8">
-      {notFound && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Grupo no encontrado. Se muestran todos tus grupos.
-        </p>
-      )}
+    <PaymentDetailProvider>
+      <div className="flex flex-col gap-8">
+        {notFound && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Grupo no encontrado. Se muestran todos tus grupos.
+          </p>
+        )}
 
-      {groups.length > 1 && (
-        <GroupFilter groups={groups} selectedId={selectedId} />
-      )}
+        {groups.length > 1 && (
+          <GroupFilter groups={groups} selectedId={selectedId} />
+        )}
 
-      {sections.map(({ group, role, rows }) => (
-        <section
-          key={group.id}
-          className="flex flex-col gap-4"
-          aria-labelledby={`payments-${group.id}`}
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h2
-              id={`payments-${group.id}`}
-              className="min-w-0 max-w-full break-words text-lg font-semibold sm:text-xl"
-            >
-              <Link
-                href={`/dashboard/groups/${group.id}`}
-                className="hover:underline underline-offset-4"
+        {sections.map(({ group, role, rows }) => (
+          <section
+            key={group.id}
+            className="flex flex-col gap-4"
+            aria-labelledby={`payments-${group.id}`}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h2
+                id={`payments-${group.id}`}
+                className="min-w-0 max-w-full break-words text-lg font-semibold sm:text-xl"
               >
-                {group.name}
-              </Link>
-            </h2>
-            <Badge variant={role === "LEADER" ? "default" : "secondary"}>
-              {role === "LEADER" ? "Administrador" : "Miembro"}
-            </Badge>
-          </div>
-          <PaymentHistoryTable
-            rows={rows}
-            showMember={role === "LEADER"}
-            idPrefix={`history-${group.id}`}
-          />
-        </section>
-      ))}
-    </div>
+                <Link
+                  href={`/dashboard/groups/${group.id}`}
+                  className="hover:underline underline-offset-4"
+                >
+                  {group.name}
+                </Link>
+              </h2>
+              <Badge variant={role === "LEADER" ? "default" : "secondary"}>
+                {role === "LEADER" ? "Administrador" : "Miembro"}
+              </Badge>
+            </div>
+            <PaymentHistoryTable
+              rows={rows}
+              showMember={role === "LEADER"}
+              idPrefix={`history-${group.id}`}
+              viewerId={user.id}
+            />
+          </section>
+        ))}
+      </div>
+    </PaymentDetailProvider>
   );
 }
 

@@ -17,8 +17,11 @@ import { IMAGE_ACCEPT, checkImageFile } from "@/lib/validation";
 /** Receipt upload for a PENDING or REJECTED payment. Validates the image before sending. */
 export function ReceiptUploadForm({
   paymentRecordId,
+  onSuccess,
 }: {
   paymentRecordId: string;
+  /** Called once the receipt was saved, after the toast. */
+  onSuccess?: () => void;
 }) {
   // The toast is shown from the action itself, not from an effect: once the receipt is saved
   // the refreshed page replaces this form with the "under review" block, so an effect on
@@ -27,6 +30,7 @@ export function ReceiptUploadForm({
     async (prev, formData) => {
       const result = await submitPaymentReceiptAction(paymentRecordId, prev, formData);
       notifyResult(result, "receipt.submitted");
+      if (result?.ok) onSuccess?.();
       return result;
     },
     undefined,

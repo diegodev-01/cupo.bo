@@ -43,7 +43,7 @@ function PayItem({ payment: p }: { payment: MyPendingPayment }) {
         )}
       </div>
       <Link
-        href={`${GROUPS_PATH}/${p.groupId}#subscriptions`}
+        href={`${PAYMENTS_PATH}?pago=${p.id}`}
         aria-label={`Pagar ${p.serviceName} de ${p.groupName}`}
         className={buttonVariants({ size: "sm" })}
       >
