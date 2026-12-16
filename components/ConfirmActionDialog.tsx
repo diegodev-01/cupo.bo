@@ -12,10 +12,12 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import type { ActionState } from "@/lib/groups";
+import { notifyResult } from "@/lib/notify";
+import type { ToastKey } from "@/lib/toast-messages";
 
 /**
  * A button that asks for confirmation in a Dialog before running a Server Action. The
- * action result is announced in the dialog; it closes on success.
+ * action result is announced in the dialog and as a toast; it closes on success.
  */
 export function ConfirmActionDialog({
   triggerLabel,
@@ -26,6 +28,7 @@ export function ConfirmActionDialog({
   description,
   confirmLabel,
   destructive,
+  toastKey,
   onConfirm,
 }: {
   triggerLabel: ReactNode;
@@ -36,6 +39,7 @@ export function ConfirmActionDialog({
   description: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
+  toastKey: ToastKey;
   onConfirm: () => Promise<ActionState>;
 }) {
   const [open, setOpen] = useState(false);
@@ -46,6 +50,7 @@ export function ConfirmActionDialog({
     setError(null);
     startTransition(async () => {
       const result = await onConfirm();
+      notifyResult(result, toastKey);
       if (result?.error) setError(result.error);
       else setOpen(false);
     });

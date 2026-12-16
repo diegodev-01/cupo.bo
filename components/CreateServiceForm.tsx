@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ActionState } from "@/lib/groups";
+import { useActionToast } from "@/lib/notify";
 import {
   BILLING_DAY_MAX,
   FIELD_MAX,
@@ -33,6 +34,8 @@ export function CreateServiceForm({ groupId }: { groupId: string }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+
+  useActionToast(state, "service.created");
 
   // Revoke the object URL when the preview changes or the form unmounts.
   useEffect(() => {
@@ -249,11 +252,6 @@ export function CreateServiceForm({ groupId }: { groupId: string }) {
       {error && (
         <p role="alert" className="text-sm text-red-500">
           {error}
-        </p>
-      )}
-      {state?.ok && !error && (
-        <p role="status" className="text-sm text-green-600">
-          Servicio creado.
         </p>
       )}
       <Button type="submit" disabled={pending}>

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CatalogService } from "@/lib/billing/queries";
 import { formatBob, formatUsd } from "@/lib/fx/format";
+import { notifyResult } from "@/lib/notify";
 
 function CatalogCard({ service }: { service: CatalogService }) {
   const [pending, startTransition] = useTransition();
@@ -24,6 +25,7 @@ function CatalogCard({ service }: { service: CatalogService }) {
     startTransition(async () => {
       const result = await subscribeToServiceAction(service.id);
       if (result?.error) setError(result.error);
+      notifyResult(result, "subscription.created");
     });
   };
 
@@ -53,6 +55,7 @@ function CatalogCard({ service }: { service: CatalogService }) {
             description="Si sales perderás el acceso a las credenciales de este servicio y se cancelará tu cobro pendiente sin comprobante. Tu historial de pagos se conserva. Podrás volver a unirte si hay cupos."
             confirmLabel="Sí, salir"
             destructive
+            toastKey="subscription.cancelled"
             onConfirm={() => unsubscribeFromServiceAction(service.subscriptionId!)}
           />
         ) : (

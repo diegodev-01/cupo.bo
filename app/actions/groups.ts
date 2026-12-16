@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { logError, text } from "@/lib/action-utils";
 import { requireUser } from "@/lib/auth";
+import { setFlashSuccess } from "@/lib/flash";
 import { isValidInviteCode, type ActionState } from "@/lib/groups";
 import {
   authorizeQrUpload,
@@ -43,11 +44,14 @@ export async function createGroupAction(
   }
 
   revalidatePath("/dashboard");
+  await setFlashSuccess("group.created");
   redirect(`/dashboard/groups/${group.id}`);
 }
 
-// 2. Unirse a un grupo mediante su código de invitación
-export async function joinGroupAction(inviteCode: string) {
+// 2. Unirse a un grupo mediante su código de invitación. En caso de error devuelve el estado
+// (no redirige a la misma URL) para que el cliente muestre el aviso cada vez que falle.
+// Se usa con useActionState: React también le pasa (estado previo, FormData), que no necesita.
+export async function joinGroupAction(inviteCode: string): Promise<ActionState> {
   const code = typeof inviteCode === "string" ? inviteCode.trim() : "";
   if (!isValidInviteCode(code)) notFound();
 
@@ -58,10 +62,11 @@ export async function joinGroupAction(inviteCode: string) {
   });
   if (error || !isUuid(groupId)) {
     logError("joinGroupAction: rpc failed", error);
-    redirect(`/join/${code}?error=join_failed`);
+    return { error: "No se pudo completar la unión. Inténtalo de nuevo." };
   }
 
   revalidatePath("/dashboard");
+  await setFlashSuccess("group.joined");
   redirect(`/dashboard/groups/${groupId}`);
 }
 

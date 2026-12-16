@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ManagedService } from "@/lib/billing/types";
 import type { ActionState } from "@/lib/groups";
+import { useActionToast } from "@/lib/notify";
 import {
   BILLING_DAY_MAX,
   MAX_PRICE_USD,
@@ -38,6 +39,8 @@ export function EditServiceForm({
   const [preview, setPreview] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);
+
+  useActionToast(state, "service.updated");
 
   useEffect(() => {
     return () => {

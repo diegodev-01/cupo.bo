@@ -21,6 +21,7 @@ import {
 import { Label } from "@/components/ui/label";
 import type { ManagedService } from "@/lib/billing/types";
 import { formatUsd } from "@/lib/fx/format";
+import { notifyResult } from "@/lib/notify";
 
 const DIALOG_SCROLL = "max-h-[90vh] overflow-y-auto";
 
@@ -67,6 +68,7 @@ function ServiceCard({ service }: { service: ManagedService }) {
     data.set("is_active", next ? "true" : "false");
     startTransition(async () => {
       const result = await updateServiceAction(service.id, undefined, data);
+      notifyResult(result, "service.updated");
       if (result?.error) setError(result.error);
     });
   };

@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { CredentialsData } from "@/lib/billing/types";
 import type { ActionState } from "@/lib/groups";
+import { useActionToast } from "@/lib/notify";
 import { FIELD_MAX, parseCredentialInput } from "@/lib/validation";
 
 /** Credentials vault form of a service. Empty fields clear the stored value. */
@@ -32,6 +33,8 @@ export function CredentialsForm({
   );
   const [showPassword, setShowPassword] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
+
+  useActionToast(state, "credentials.saved");
 
   useEffect(() => {
     if (state?.ok) onDone();

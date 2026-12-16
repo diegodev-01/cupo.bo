@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import { ThemeProvider } from "next-themes";
+import { Suspense } from "react";
 import { AppToaster } from "@/components/app-toaster";
 import { BackendAuthBootstrap } from "@/components/BackendAuthBootstrap";
+import { FlashToast } from "@/components/flash-toast";
 import "./globals.css";
 
 const defaultUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
@@ -62,6 +64,10 @@ export default function RootLayout({
         >
           <BackendAuthBootstrap />
           <AppToaster />
+          {/* useSearchParams needs Suspense with cacheComponents. */}
+          <Suspense fallback={null}>
+            <FlashToast />
+          </Suspense>
           {children}
         </ThemeProvider>
       </body>

@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatDay, formatPeriodLabel } from "@/lib/billing/format";
 import type { QueueItem } from "@/lib/billing/types";
 import { formatBob, formatUsd } from "@/lib/fx/format";
+import { notifyResult } from "@/lib/notify";
 import { REJECTION_REASON_MAX } from "@/lib/validation";
 import { buildWhatsAppReminderUrl } from "@/lib/whatsapp";
 
@@ -94,6 +95,7 @@ function RejectDialog({
     setError(null);
     startTransition(async () => {
       const result = await validatePaymentAction(item.id, "REJECTED", trimmed);
+      notifyResult(result, "payment.rejected");
       if (result?.error) {
         setError(result.error);
       } else {
@@ -179,6 +181,7 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
     setError(null);
     startTransition(async () => {
       const result = await validatePaymentAction(item.id, "APPROVED");
+      notifyResult(result, "payment.approved");
       if (result?.error) setError(result.error);
     });
   };
@@ -187,6 +190,7 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
     setError(null);
     startTransition(async () => {
       const result = await markReminderSentAction(item.id);
+      notifyResult(result, "reminder.marked");
       if (result?.error) setError(result.error);
     });
   };
@@ -255,6 +259,7 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
             title="Marcar como pagado en efectivo"
             description={`Confirmas que ${item.memberName} te pagó ${formatBob(item.amountBob)} por ${item.serviceName} sin comprobante. El miembro obtendrá acceso a las credenciales de este periodo.`}
             confirmLabel="Sí, marcar pagado"
+            toastKey="payment.cash_paid"
             onConfirm={() => validatePaymentAction(item.id, "APPROVED")}
           />
         )}

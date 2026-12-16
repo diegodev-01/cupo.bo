@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ActionState } from "@/lib/groups";
+import { useActionToast } from "@/lib/notify";
 import { GROUP_NAME_MAX, GROUP_NAME_MIN } from "@/lib/validation";
 
 export function CreateGroupForm() {
@@ -13,6 +14,8 @@ export function CreateGroupForm() {
     createGroupAction,
     undefined,
   );
+  // Success never reaches the client (the action redirects): see lib/flash.ts.
+  useActionToast(state, "group.created");
   return (
     // React 19 resets the uncontrolled fields once the action finishes, so the input is
     // empty again after the group is created and the user is redirected.

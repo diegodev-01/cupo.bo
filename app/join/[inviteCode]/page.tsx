@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { joinGroupAction } from "@/app/actions/groups";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,18 +9,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { JoinGroupForm } from "@/components/JoinGroupForm";
 import { getGroupByInvite, isValidInviteCode } from "@/lib/groups";
 import { createClient, getUser } from "@/lib/backend/server";
 
 async function JoinCard({
   params,
-  searchParams,
 }: {
   params: Promise<{ inviteCode: string }>;
-  searchParams: Promise<{ error?: string | string[] }>;
 }) {
   const { inviteCode } = await params;
-  const { error } = await searchParams;
 
   // Valid codes only contain [A-Za-z0-9_-], so there is nothing to decode.
   if (!isValidInviteCode(inviteCode)) notFound();
@@ -64,12 +61,6 @@ async function JoinCard({
           <dd>{group.member_count}</dd>
         </dl>
 
-        {error === "join_failed" && (
-          <p role="alert" className="text-sm text-red-500">
-            No se pudo completar la unión. Inténtalo de nuevo.
-          </p>
-        )}
-
         {!user ? (
           <div className="flex flex-col gap-2">
             <Button asChild className="w-full">
@@ -91,11 +82,7 @@ async function JoinCard({
             </Button>
           </div>
         ) : (
-          <form action={joinGroupAction.bind(null, inviteCode)}>
-            <Button type="submit" className="w-full">
-              Unirme al grupo
-            </Button>
-          </form>
+          <JoinGroupForm inviteCode={inviteCode} />
         )}
       </CardContent>
     </Card>
@@ -104,7 +91,6 @@ async function JoinCard({
 
 export default function JoinPage(props: {
   params: Promise<{ inviteCode: string }>;
-  searchParams: Promise<{ error?: string | string[] }>;
 }) {
   return (
     <div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">

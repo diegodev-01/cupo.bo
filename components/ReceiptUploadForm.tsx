@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ActionState } from "@/lib/groups";
+import { notifyResult } from "@/lib/notify";
 import { IMAGE_ACCEPT, checkImageFile } from "@/lib/validation";
 
 /** Receipt upload for a PENDING or REJECTED payment. Validates the image before sending. */
@@ -19,8 +20,15 @@ export function ReceiptUploadForm({
 }: {
   paymentRecordId: string;
 }) {
+  // The toast is shown from the action itself, not from an effect: once the receipt is saved
+  // the refreshed page replaces this form with the "under review" block, so an effect on
+  // `state` could be skipped by the unmount.
   const [state, action, pending] = useActionState<ActionState, FormData>(
-    submitPaymentReceiptAction.bind(null, paymentRecordId),
+    async (prev, formData) => {
+      const result = await submitPaymentReceiptAction(paymentRecordId, prev, formData);
+      notifyResult(result, "receipt.submitted");
+      return result;
+    },
     undefined,
   );
   const [preview, setPreview] = useState<string | null>(null);
