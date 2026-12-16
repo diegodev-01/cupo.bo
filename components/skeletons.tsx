@@ -30,3 +30,16 @@ export function DashboardSummarySkeleton() {
     </div>
   );
 }
+
+export function PaymentHistorySkeleton() {
+  return (
+    <div role="status" aria-label="Cargando el historial de pagos" className="flex flex-col gap-8">
+      {[0, 1].map((i) => (
+        <div key={i} className="flex flex-col gap-4">
+          <Skeleton className="h-7 w-56" />
+          <CardSkeleton className="h-64" />
+        </div>
+      ))}
+    </div>
+  );
+}

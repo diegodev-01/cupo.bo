@@ -167,6 +167,82 @@ function toHistoryRow(r: FlatRecord): HistoryRow {
 }
 
 // ---------------------------------------------------------------------------
+// Payment history (all of the caller's groups)
+// ---------------------------------------------------------------------------
+
+export type GroupRole = "LEADER" | "MEMBER";
+
+export type MyGroup = { id: string; name: string; role: GroupRole };
+
+export type PaymentHistorySection = {
+  group: { id: string; name: string };
+  role: GroupRole;
+  rows: HistoryRow[];
+};
+
+type MembershipRow = {
+  role: string;
+  groups: Embed<{ id: string; name: string }>;
+};
+
+/** Groups the caller belongs to with their role in each, leaders first, then by name. */
+export async function loadMyGroups(
+  db: Db,
+  userId: string,
+  opts?: { groupId?: string },
+): Promise<MyGroup[]> {
+  // The explicit user_id filter is needed: RLS also lets members read the other members' rows.
+  let query = db
+    .from("group_members")
+    .select("role, groups!inner(id, name)")
+    .eq("user_id", userId);
+  if (opts?.groupId) query = query.eq("group_id", opts.groupId);
+  const { data, error } = await query.returns<MembershipRow[]>();
+  check("memberships", error);
+
+  const groups = (data ?? []).flatMap((m): MyGroup[] => {
+    const group = one(m.groups);
+    if (!group) return [];
+    return [
+      { id: group.id, name: group.name, role: m.role === "LEADER" ? "LEADER" : "MEMBER" },
+    ];
+  });
+  return groups.sort(
+    (a, b) =>
+      Number(b.role === "LEADER") - Number(a.role === "LEADER") ||
+      a.name.localeCompare(b.name, "es"),
+  );
+}
+
+/**
+ * Payment history per group the caller belongs to. LEADER sections hold every member's records
+ * of the group; MEMBER sections hold only the caller's own (the query is also scoped to
+ * `userId`, on top of RLS). `opts.groupId` restricts the result to that group, and yields no
+ * sections when the caller is not a member of it.
+ */
+export async function loadPaymentHistory(
+  db: Db,
+  userId: string,
+  opts?: { groupId?: string },
+): Promise<PaymentHistorySection[]> {
+  const groups = await loadMyGroups(db, userId, opts);
+  return Promise.all(
+    groups.map(async (g): Promise<PaymentHistorySection> => {
+      const records = await loadGroupRecords(
+        db,
+        g.id,
+        g.role === "LEADER" ? undefined : userId,
+      );
+      return {
+        group: { id: g.id, name: g.name },
+        role: g.role,
+        rows: records.map(toHistoryRow),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Leader
 // ---------------------------------------------------------------------------
 
