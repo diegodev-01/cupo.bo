@@ -1,4 +1,5 @@
 import { formatBob, formatUsd } from "@/lib/fx/format";
+import { toWaMeDigits } from "@/lib/phone";
 
 export type WhatsAppReminderInput = {
   /** E.164 number such as "+59171234567". Without a valid one the link opens a contact picker. */
@@ -12,8 +13,6 @@ export type WhatsAppReminderInput = {
   groupUrl: string;
 };
 
-const E164_RE = /^\+[1-9][0-9]{7,14}$/;
-
 /**
  * Builds a wa.me link with a prefilled Spanish payment reminder. Pure: it sends nothing,
  * the leader opens the link and presses send in WhatsApp.
@@ -25,8 +24,7 @@ export function buildWhatsAppReminderUrl(input: WhatsAppReminderInput): string {
     `${formatBob(input.amountBob)} (${formatUsd(input.amountUsd)}). ` +
     `Puedes ver los datos de pago y subir tu comprobante aquí: ${input.groupUrl}`;
 
-  const phone = input.phone?.trim();
-  const digits = phone && E164_RE.test(phone) ? phone.slice(1) : "";
+  const digits = toWaMeDigits(input.phone) ?? "";
 
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }

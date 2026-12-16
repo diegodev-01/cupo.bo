@@ -1,6 +1,8 @@
 // Pure validation helpers shared by Server Actions (authoritative) and Client
 // Components (early feedback that mirrors the server). No server-only imports here.
 
+import { normalizePhone } from "@/lib/phone";
+
 export const GROUP_NAME_MIN = 2;
 export const GROUP_NAME_MAX = 60;
 
@@ -240,4 +242,23 @@ export function parseRejectionReason(
     };
   }
   return { reason };
+}
+
+/** Longest raw phone text accepted before normalizing (guards against huge inputs). */
+export const PHONE_INPUT_MAX = 40;
+
+/**
+ * Validates a WhatsApp number typed by a person and returns it as E.164. An empty value is valid
+ * and becomes null (it clears the stored number).
+ */
+export function parsePhoneInput(
+  raw: string,
+): { error: string } | { phone: string | null } {
+  const value = raw.trim();
+  if (value === "") return { phone: null };
+  if (value.length > PHONE_INPUT_MAX) {
+    return { error: "El teléfono es demasiado largo." };
+  }
+  const result = normalizePhone(value);
+  return result.ok ? { phone: result.e164 } : { error: result.error };
 }
