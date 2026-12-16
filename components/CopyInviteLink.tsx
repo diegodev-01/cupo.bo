@@ -26,7 +26,7 @@ export function CopyInviteLink({ inviteCode }: { inviteCode: string }) {
     <div className="flex gap-2">
       <Input
         readOnly
-        value={url}
+        value={resolveUrl()}
         onFocus={(e) => {
           setUrl(resolveUrl());
           e.currentTarget.select();
