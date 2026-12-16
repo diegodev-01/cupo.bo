@@ -1,10 +1,12 @@
 import "server-only";
+import { cache } from "react";
 import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
 import type { createClient } from "@/lib/backend/server";
 import { signQrUrls, signReceiptUrls } from "@/lib/storage/access";
 import { currentPeriodStart } from "@/lib/billing/format";
 import type {
   CredentialsData,
+  DashboardGroup,
   HistoryRow,
   ManagedService,
   PaymentStatus,
@@ -68,6 +70,7 @@ async function loadSeatCounts(db: Db, groupId: string) {
 type RecordRow = {
   id: string;
   period_start: string;
+  created_at: string;
   due_date: string;
   amount_usd: number | string;
   exchange_rate_applied: number | string;
@@ -94,7 +97,7 @@ type RecordRow = {
 };
 
 const RECORD_COLUMNS =
-  "id, period_start, due_date, amount_usd, exchange_rate_applied, amount_bob, status, receipt_path, submitted_at, reviewed_at, rejection_reason, needs_reminder, last_reminded_at, " +
+  "id, period_start, created_at, due_date, amount_usd, exchange_rate_applied, amount_bob, status, receipt_path, submitted_at, reviewed_at, rejection_reason, needs_reminder, last_reminded_at, " +
   "service_subscriptions!inner(user_id, status, service_id, profiles(full_name, whatsapp_phone), group_services!inner(id, name, billing_day, group_id))";
 
 type FlatRecord = {
@@ -133,6 +136,7 @@ async function loadGroupRecords(
   db: Db,
   groupId: string,
   userId?: string,
+  limit = HISTORY_LIMIT,
 ) {
   let query = db
     .from("payment_records")
@@ -142,7 +146,7 @@ async function loadGroupRecords(
   const { data, error } = await query
     .order("period_start", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(HISTORY_LIMIT)
+    .limit(limit)
     .returns<RecordRow[]>();
   check("payment records", error);
   return flatten(data ?? []);
@@ -241,6 +245,99 @@ export async function loadPaymentHistory(
     }),
   );
 }
+
+export type RecentPayment = HistoryRow & {
+  groupId: string;
+  groupName: string;
+  /** The caller's role in the group of this record. */
+  role: GroupRole;
+};
+
+/**
+ * The most recent payment records across the caller's groups, newest period first. Same role
+ * rules as loadPaymentHistory: in groups the caller leads, records of every member; in groups
+ * the caller only belongs to, just their own (explicit `userId` filter, on top of RLS). Each
+ * group is queried with `limit`, so no more than `limit` rows per group are read.
+ */
+export async function loadRecentPayments(
+  db: Db,
+  userId: string,
+  limit: number,
+): Promise<RecentPayment[]> {
+  const groups = await loadMyGroups(db, userId);
+  const perGroup = await Promise.all(
+    groups.map(async (g) => {
+      const records = await loadGroupRecords(
+        db,
+        g.id,
+        g.role === "LEADER" ? undefined : userId,
+        limit,
+      );
+      return records.map((r) => ({
+        record: r,
+        payment: {
+          ...toHistoryRow(r),
+          groupId: g.id,
+          groupName: g.name,
+          role: g.role,
+        } satisfies RecentPayment,
+      }));
+    }),
+  );
+  return perGroup
+    .flat()
+    .sort(
+      (a, b) =>
+        b.record.row.period_start.localeCompare(a.record.row.period_start) ||
+        b.record.row.created_at.localeCompare(a.record.row.created_at),
+    )
+    .slice(0, limit)
+    .map((item) => item.payment);
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard summary
+// ---------------------------------------------------------------------------
+
+type SummaryRow = {
+  group_id: string;
+  group_name: string;
+  role: string;
+  services_count: number | string;
+  pending_reviews: number | string;
+  expected_usd: number | string;
+  expected_bob: number | string;
+  collected_bob: number | string;
+  unpaid_count: number | string;
+  my_pending_count: number | string;
+};
+
+function toDashboardGroup(row: SummaryRow): DashboardGroup {
+  return {
+    groupId: row.group_id,
+    groupName: row.group_name,
+    role: row.role === "LEADER" ? "LEADER" : "MEMBER",
+    servicesCount: Number(row.services_count),
+    pendingReviews: Number(row.pending_reviews),
+    expectedBob: Number(row.expected_bob),
+    collectedBob: Number(row.collected_bob),
+    unpaidCount: Number(row.unpaid_count),
+    myPendingCount: Number(row.my_pending_count),
+  };
+}
+
+/**
+ * The caller's groups with their billing summary, from a single get_my_dashboard_summary()
+ * call. Memoized per request (`db` is the per-request client), so several sections of one page
+ * can read it without repeating the call. Throws DataLoadError when the call fails.
+ */
+export const loadDashboardSummary = cache(
+  async (db: Db): Promise<DashboardGroup[]> => {
+    const { data, error } = await db.rpc("get_my_dashboard_summary");
+    check("dashboard summary", error);
+    return ((data ?? []) as SummaryRow[]).map(toDashboardGroup);
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Leader

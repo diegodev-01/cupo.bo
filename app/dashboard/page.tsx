@@ -1,43 +1,20 @@
 import { Suspense } from "react";
-import { CreateGroupForm } from "@/components/CreateGroupForm";
-import { DashboardSummary } from "@/components/DashboardSummary";
-import { FxRateBanner } from "@/components/FxRateBanner";
-import {
-  DashboardSummarySkeleton,
-  FxRateBannerSkeleton,
-} from "@/components/skeletons";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { DashboardOverview } from "@/components/DashboardOverview";
+import { DashboardOverviewSkeleton } from "@/components/skeletons";
 
-export default function DashboardPage() {
+export default function DashboardHomePage() {
   return (
     <div className="flex flex-col gap-10">
-      <h1 className="text-2xl font-bold">Mis grupos</h1>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-bold">Inicio</h1>
+        <p className="text-sm text-muted-foreground">
+          Un vistazo a tus grupos, cobros y pagos.
+        </p>
+      </div>
 
-      <Suspense fallback={<FxRateBannerSkeleton />}>
-        <FxRateBanner />
+      <Suspense fallback={<DashboardOverviewSkeleton />}>
+        <DashboardOverview />
       </Suspense>
-
-      <Suspense fallback={<DashboardSummarySkeleton />}>
-        <DashboardSummary />
-      </Suspense>
-
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Crear un nuevo grupo</CardTitle>
-          <CardDescription>
-            Serás el líder y podrás invitar a otros con un enlace.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <CreateGroupForm />
-        </CardContent>
-      </Card>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export default function InviteNotFound() {
           </CardHeader>
           <CardContent>
             <Button asChild variant="outline">
-              <Link href="/dashboard">Ir a mis grupos</Link>
+              <Link href="/dashboard/groups">Ir a mis grupos</Link>
             </Button>
           </CardContent>
         </Card>

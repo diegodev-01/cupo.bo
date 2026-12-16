@@ -44,6 +44,7 @@ export async function createGroupAction(
   }
 
   revalidatePath("/dashboard");
+  revalidatePath("/dashboard/groups");
   await setFlashSuccess("group.created");
   redirect(`/dashboard/groups/${group.id}`);
 }
@@ -66,6 +67,7 @@ export async function joinGroupAction(inviteCode: string): Promise<ActionState> 
   }
 
   revalidatePath("/dashboard");
+  revalidatePath("/dashboard/groups");
   await setFlashSuccess("group.joined");
   redirect(`/dashboard/groups/${groupId}`);
 }

@@ -6,20 +6,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import type { DashboardGroup } from "@/lib/billing/types";
 import { formatBob } from "@/lib/fx/format";
 import { cn } from "@/lib/utils";
-
-export type DashboardGroup = {
-  groupId: string;
-  groupName: string;
-  role: "LEADER" | "MEMBER";
-  servicesCount: number;
-  pendingReviews: number;
-  expectedBob: number;
-  collectedBob: number;
-  unpaidCount: number;
-  myPendingCount: number;
-};
 
 const CARD_LINK =
   "block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";

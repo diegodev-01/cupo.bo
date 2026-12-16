@@ -100,7 +100,7 @@ async function PaymentHistoryContent({
     return (
       <p className="text-sm text-muted-foreground">
         Aún no perteneces a ningún grupo.{" "}
-        <Link href="/dashboard" className="underline underline-offset-4">
+        <Link href="/dashboard/groups" className="underline underline-offset-4">
           Ir a Mis grupos
         </Link>
       </p>

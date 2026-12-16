@@ -39,6 +39,7 @@ function friendlyDbError(error: DbError, fallback: string): string {
 
 function revalidateGroup(groupId: string | null) {
   revalidatePath("/dashboard");
+  revalidatePath("/dashboard/groups");
   if (groupId) revalidatePath(`/dashboard/groups/${groupId}`);
 }
 

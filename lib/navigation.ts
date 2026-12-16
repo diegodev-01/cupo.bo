@@ -20,17 +20,18 @@ export type NavItem = {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   {
-    href: "/",
+    href: "/dashboard",
     label: "Inicio",
     icon: House,
-    match: { exact: ["/"] },
+    // Only the overview itself: group pages and /dashboard/payments belong to other items.
+    match: { exact: ["/dashboard"] },
   },
   {
-    href: "/dashboard",
+    href: "/dashboard/groups",
     label: "Mis grupos",
     icon: Users,
-    // `/dashboard` itself plus group detail pages, but not sibling sections like /dashboard/payments.
-    match: { exact: ["/dashboard"], prefixes: ["/dashboard/groups"] },
+    // The groups list plus group detail pages.
+    match: { prefixes: ["/dashboard/groups"] },
   },
   {
     href: "/dashboard/payments",

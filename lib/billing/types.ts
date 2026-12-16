@@ -61,3 +61,16 @@ export type ManagedService = {
   hasQr: boolean;
   credentials: CredentialsData;
 };
+
+/** One group of the caller as returned by get_my_dashboard_summary(), with numeric fields. */
+export type DashboardGroup = {
+  groupId: string;
+  groupName: string;
+  role: "LEADER" | "MEMBER";
+  servicesCount: number;
+  pendingReviews: number;
+  expectedBob: number;
+  collectedBob: number;
+  unpaidCount: number;
+  myPendingCount: number;
+};

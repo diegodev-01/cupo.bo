@@ -3,52 +3,24 @@ import { createClient, getUser } from "@/lib/backend/server";
 import {
   LeaderGroupCard,
   MemberGroupCard,
-  type DashboardGroup,
 } from "@/components/GroupSummaryCards";
-
-type SummaryRow = {
-  group_id: string;
-  group_name: string;
-  role: string;
-  services_count: number | string;
-  pending_reviews: number | string;
-  expected_usd: number | string;
-  expected_bob: number | string;
-  collected_bob: number | string;
-  unpaid_count: number | string;
-  my_pending_count: number | string;
-};
+import { DataLoadError, loadDashboardSummary } from "@/lib/billing/queries";
+import type { DashboardGroup } from "@/lib/billing/types";
 
 const GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3";
-
-function toGroup(row: SummaryRow): DashboardGroup {
-  return {
-    groupId: row.group_id,
-    groupName: row.group_name,
-    role: row.role === "LEADER" ? "LEADER" : "MEMBER",
-    servicesCount: Number(row.services_count),
-    pendingReviews: Number(row.pending_reviews),
-    expectedBob: Number(row.expected_bob),
-    collectedBob: Number(row.collected_bob),
-    unpaidCount: Number(row.unpaid_count),
-    myPendingCount: Number(row.my_pending_count),
-  };
-}
 
 /** Both group sections of the dashboard, from a single get_my_dashboard_summary() call. */
 export async function DashboardSummary() {
   const user = await getUser();
-  if (!user) redirect("/auth/login?next=/dashboard");
+  if (!user) redirect("/auth/login?next=/dashboard/groups");
 
   const db = await createClient();
 
-  const { data, error } = await db.rpc("get_my_dashboard_summary");
-
-  if (error) {
-    console.error("dashboard: get_my_dashboard_summary failed", {
-      code: error.code,
-      message: error.message,
-    });
+  let groups: DashboardGroup[];
+  try {
+    groups = await loadDashboardSummary(db);
+  } catch (error) {
+    if (!(error instanceof DataLoadError)) throw error;
     return (
       <p role="alert" className="text-sm text-red-500">
         No se pudieron cargar tus grupos. Inténtalo de nuevo.
@@ -56,7 +28,6 @@ export async function DashboardSummary() {
     );
   }
 
-  const groups = ((data ?? []) as SummaryRow[]).map(toGroup);
   const led = groups.filter((g) => g.role === "LEADER");
   const joined = groups.filter((g) => g.role === "MEMBER");
 
