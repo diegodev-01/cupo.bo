@@ -3,7 +3,7 @@ export function formatUsd(n: number) {
 }
 
 export function formatBob(n: number) {
-  return `Bs. ${n.toFixed(2)}`;
+  return `Bs. ${n.toFixed(2).replace(/\d+(\.\d+)?/, (match) => Math.ceil(parseFloat(match)).toString())}`;
 }
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
