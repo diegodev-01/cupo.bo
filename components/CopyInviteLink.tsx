@@ -1,24 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+const emptySubscribe = () => () => {};
+
 export function CopyInviteLink({ inviteCode }: { inviteCode: string }) {
   const [copied, setCopied] = useState(false);
-  const [url, setUrl] = useState(`/join/${inviteCode}`);
 
-  const resolveUrl = () => `${window.location.origin}/join/${inviteCode}`;
+  const origin = useSyncExternalStore(
+    emptySubscribe,
+    () => window.location.origin,
+    () => "",
+  );
+
+  const url = `${origin}/join/${inviteCode}`;
 
   const copy = async () => {
-    const full = resolveUrl();
+    const full = `${window.location.origin}/join/${inviteCode}`;
     try {
       await navigator.clipboard.writeText(full);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setUrl(full);
+      // Fallback si el navegador bloquea el portapapeles
     }
   };
 
@@ -26,11 +33,8 @@ export function CopyInviteLink({ inviteCode }: { inviteCode: string }) {
     <div className="flex gap-2">
       <Input
         readOnly
-        value={resolveUrl()}
-        onFocus={(e) => {
-          setUrl(resolveUrl());
-          e.currentTarget.select();
-        }}
+        value={url}
+        onFocus={(e) => e.currentTarget.select()}
         aria-label="Enlace de invitación"
       />
       <Button type="button" variant="outline" onClick={copy}>
