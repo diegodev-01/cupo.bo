@@ -6,6 +6,9 @@ import { normalizePhone } from "@/lib/phone";
 export const GROUP_NAME_MIN = 2;
 export const GROUP_NAME_MAX = 60;
 
+export const FULL_NAME_MIN = 2;
+export const FULL_NAME_MAX = 60;
+
 export const SERVICE_NAME_MIN = 2;
 export const SERVICE_NAME_MAX = 60;
 export const MAX_PRICE_USD = 1000;
@@ -36,6 +39,13 @@ export function isUuid(value: unknown): value is string {
 export function validateGroupName(name: string): string | null {
   if (name.length < GROUP_NAME_MIN || name.length > GROUP_NAME_MAX) {
     return `El nombre debe tener entre ${GROUP_NAME_MIN} y ${GROUP_NAME_MAX} caracteres.`;
+  }
+  return null;
+}
+
+export function validateFullName(name: string): string | null {
+  if (name.length < FULL_NAME_MIN || name.length > FULL_NAME_MAX) {
+    return `El nombre debe tener entre ${FULL_NAME_MIN} y ${FULL_NAME_MAX} caracteres.`;
   }
   return null;
 }

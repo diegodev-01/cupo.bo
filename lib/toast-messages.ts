@@ -13,6 +13,7 @@ export const SUCCESS_MESSAGES = {
   "payment.cash_paid": "Pago marcado como pagado.",
   "payment.rejected": "Pago rechazado.",
   "reminder.marked": "Recordatorio registrado.",
+  "profile.updated": "Perfil actualizado.",
 } as const;
 
 export type ToastKey = keyof typeof SUCCESS_MESSAGES;

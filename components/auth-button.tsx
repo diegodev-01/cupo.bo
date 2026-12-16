@@ -8,9 +8,14 @@ export async function AuthButton() {
 
   return user ? (
     <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-4 md:flex-none">
-      <span className="min-w-0 truncate" title={user.email}>
+      <Link
+        href="/dashboard/profile"
+        aria-label="Mi perfil"
+        title={user.email}
+        className="min-w-0 truncate underline-offset-4 hover:underline"
+      >
         Hola, {user.email}
-      </span>
+      </Link>
       <LogoutButton />
     </div>
   ) : (

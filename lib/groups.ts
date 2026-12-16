@@ -9,6 +9,18 @@ export type GroupInvite = {
 
 export type ActionState = { error?: string; ok?: boolean } | undefined;
 
+/**
+ * Result of the profile form. `field` says which input an error belongs to, and `values` returns
+ * what was submitted when it failed, so the form can show it again (React resets the inputs of a
+ * form after every action).
+ */
+export type ProfileActionState =
+  | (NonNullable<ActionState> & {
+      field?: "full_name" | "whatsapp_phone";
+      values?: { fullName: string; whatsappPhone: string };
+    })
+  | undefined;
+
 // Keep in sync with the format check inside get_group_by_invite / join_group_by_invite (SQL).
 const INVITE_RE = /^[A-Za-z0-9_-]{4,64}$/;
 
