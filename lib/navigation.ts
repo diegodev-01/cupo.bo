@@ -18,6 +18,9 @@ export type NavItem = {
   match: NavMatch;
 };
 
+/** Groups list ("Mis grupos"). Shared by the nav items and by back links on group pages. */
+export const GROUPS_HREF = "/dashboard/groups";
+
 export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: "/dashboard",
@@ -27,11 +30,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     match: { exact: ["/dashboard"] },
   },
   {
-    href: "/dashboard/groups",
+    href: GROUPS_HREF,
     label: "Mis grupos",
     icon: Users,
     // The groups list plus group detail pages.
-    match: { prefixes: ["/dashboard/groups"] },
+    match: { prefixes: [GROUPS_HREF] },
   },
   {
     href: "/dashboard/payments",

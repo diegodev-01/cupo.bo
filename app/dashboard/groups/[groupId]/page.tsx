@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { LeaderGroupDashboard } from "@/components/LeaderGroupDashboard";
+import { BackLink } from "@/components/nav/back-link";
 import { MemberGroupDashboard } from "@/components/MemberGroupDashboard";
 import {
   GroupPageSkeleton,
@@ -8,6 +9,7 @@ import {
   MemberDashboardSkeleton,
 } from "@/components/GroupSkeletons";
 import { requireUser } from "@/lib/auth";
+import { GROUPS_HREF } from "@/lib/navigation";
 import { isUuid } from "@/lib/validation";
 
 type Group = { id: string; name: string; invite_code: string };
@@ -78,9 +80,14 @@ async function GroupView({ params }: { params: Promise<{ groupId: string }> }) {
 export default function GroupPage(props: {
   params: Promise<{ groupId: string }>;
 }) {
+  // The back link sits outside Suspense so it shows while the group loads and in the inline
+  // error state. The 404 case renders ./not-found.tsx, which has its own back link.
   return (
-    <Suspense fallback={<GroupPageSkeleton />}>
-      <GroupView params={props.params} />
-    </Suspense>
+    <div className="flex flex-col gap-4">
+      <BackLink href={GROUPS_HREF} label="Mis grupos" />
+      <Suspense fallback={<GroupPageSkeleton />}>
+        <GroupView params={props.params} />
+      </Suspense>
+    </div>
   );
 }
