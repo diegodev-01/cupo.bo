@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { getTodayExchangeRate } from "@/lib/fx/exchange-rate";
+import { getLaPazDate, getTodayExchangeRate } from "@/lib/fx/exchange-rate";
 import { ceilBob } from "@/lib/fx/format";
 import type { createClient } from "@/lib/backend/server";
 import { signQrUrls, signReceiptUrls } from "@/lib/storage/access";
@@ -319,6 +319,88 @@ export async function loadRecentPayments(
     )
     .slice(0, limit)
     .map((item) => item.payment);
+}
+
+// ---------------------------------------------------------------------------
+// Pending payments of the caller
+// ---------------------------------------------------------------------------
+
+export type MyPendingPayment = {
+  id: string;
+  groupId: string;
+  groupName: string;
+  serviceName: string;
+  amountBob: number;
+  dueDate: string;
+  status: "PENDING" | "REJECTED";
+  /** The due date is before today. */
+  overdue: boolean;
+};
+
+type PendingRow = {
+  id: string;
+  period_start: string;
+  due_date: string;
+  amount_bob: number | string;
+  status: PaymentStatus;
+  service_subscriptions: Embed<{
+    group_services: Embed<{
+      name: string;
+      billing_day: number;
+      group_id: string;
+      groups: Embed<{ id: string; name: string }>;
+    }>;
+  }>;
+};
+
+/**
+ * The caller's own payments that still need action: PENDING or REJECTED records of the current
+ * billing period, of ACTIVE subscriptions in groups that are not archived. Same counting rule
+ * as `my_pending_count` of get_my_dashboard_summary(). Uses the user client, so RLS applies, and
+ * filters on `userId` explicitly because RLS also lets members read other members' records.
+ * Overdue ones first, then by due date.
+ */
+export async function loadMyPendingPayments(
+  db: Db,
+  userId: string,
+  today: string = getLaPazDate(),
+): Promise<MyPendingPayment[]> {
+  const { data, error } = await db
+    .from("payment_records")
+    .select(
+      "id, period_start, due_date, amount_bob, status, " +
+        "service_subscriptions!inner(group_services!inner(name, billing_day, group_id, groups!inner(id, name)))",
+    )
+    .eq("service_subscriptions.user_id", userId)
+    .eq("service_subscriptions.status", "ACTIVE")
+    .is("service_subscriptions.group_services.groups.archived_at", null)
+    .in("status", ["PENDING", "REJECTED"])
+    .order("due_date", { ascending: true })
+    .returns<PendingRow[]>();
+  check("pending payments", error);
+
+  const out: MyPendingPayment[] = [];
+  for (const row of data ?? []) {
+    const service = one(one(row.service_subscriptions)?.group_services);
+    const group = one(service?.groups);
+    if (!service || !group) continue;
+    // The current period depends on each service's billing day, so it is filtered here.
+    if (row.period_start !== currentPeriodStart(service.billing_day, today)) {
+      continue;
+    }
+    out.push({
+      id: row.id,
+      groupId: group.id,
+      groupName: group.name,
+      serviceName: service.name,
+      amountBob: Number(row.amount_bob),
+      dueDate: row.due_date,
+      status: row.status === "REJECTED" ? "REJECTED" : "PENDING",
+      overdue: row.due_date < today,
+    });
+  }
+  // Already ordered by due date, so overdue records (earlier dates) come first.
+  return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -68,9 +68,8 @@ export function DashboardOverviewSkeleton() {
       <div className="flex flex-col gap-4">
         <Skeleton className="h-7 w-44" />
         <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-9 w-48 rounded-md" />
           <Skeleton className="h-9 w-32 rounded-md" />
-          <Skeleton className="h-9 w-40 rounded-md" />
+          <Skeleton className="h-9 w-44 rounded-md" />
         </div>
       </div>
       <div className="flex flex-col gap-4">
@@ -81,6 +80,7 @@ export function DashboardOverviewSkeleton() {
         </div>
       </div>
       <RecentPaymentsSkeleton />
+      <Skeleton className="h-24 w-full rounded-xl" />
     </div>
   );
 }

@@ -7,15 +7,20 @@ import {
   Plus,
   Receipt,
   Users,
-  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
+import { FxRateBanner } from "@/components/FxRateBanner";
 import { LeaderGroupCard } from "@/components/GroupSummaryCards";
 import { MemberGroupListItem } from "@/components/MemberGroupListItem";
 import { PaymentStatusBadge } from "@/components/PaymentStatusBadge";
-import { RecentPaymentsSkeleton, STAT_GRID } from "@/components/skeletons";
+import { PendingActions } from "@/components/PendingActions";
+import {
+  FxRateBannerSkeleton,
+  RecentPaymentsSkeleton,
+  STAT_GRID,
+} from "@/components/skeletons";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -29,11 +34,12 @@ import { formatDay, formatPeriodLabel } from "@/lib/billing/format";
 import {
   DataLoadError,
   loadDashboardGroups,
+  loadMyPendingPayments,
   loadRecentPayments,
+  type MyPendingPayment,
 } from "@/lib/billing/queries";
 import type { DashboardGroup } from "@/lib/billing/types";
 import { ceilBob, formatBob, formatUsd } from "@/lib/fx/format";
-import { cn } from "@/lib/utils";
 
 const PATH = "/dashboard";
 const GROUPS_PATH = "/dashboard/groups";
@@ -42,8 +48,6 @@ const CREATE_GROUP_HREF = `${GROUPS_PATH}#crear-grupo`;
 
 const SNAPSHOT_LIMIT = 4;
 const RECENT_PAYMENTS_LIMIT = 5;
-/** Quick actions of one kind (review / pay) per page, so the row stays short. */
-const ACTIONS_PER_KIND = 3;
 
 const SECTION_TITLE = "text-lg font-semibold sm:text-xl";
 /** Title on the left, "see all" link on the right, sharing one text baseline. */
@@ -168,45 +172,8 @@ function StatCards({
 // Quick actions
 // ---------------------------------------------------------------------------
 
-function QuickActions({
-  led,
-  joined,
-}: {
-  led: DashboardGroup[];
-  joined: DashboardGroup[];
-}) {
-  const review = led
-    .filter((g) => g.pendingReviews > 0)
-    .sort((a, b) => b.pendingReviews - a.pendingReviews)
-    .slice(0, ACTIONS_PER_KIND);
-  const pay = [...led, ...joined]
-    .filter((g) => g.myPendingCount > 0)
-    .sort((a, b) => b.myPendingCount - a.myPendingCount)
-    .slice(0, ACTIONS_PER_KIND);
-
-  // The first action is the most urgent (reviews before own payments): only it is primary.
-  const actions = [
-    ...review.map((g) => ({
-      key: `review-${g.groupId}`,
-      href: `${GROUPS_PATH}/${g.groupId}`,
-      Icon: ClipboardCheck,
-      label: "Revisar comprobantes",
-      groupName: g.groupName,
-    })),
-    ...pay.map((g) => ({
-      key: `pay-${g.groupId}`,
-      href: `${GROUPS_PATH}/${g.groupId}`,
-      Icon: Wallet,
-      label: "Pagar mis cuotas",
-      groupName: g.groupName,
-    })),
-  ];
-
-  const linkClass = (primary: boolean) =>
-    cn(
-      buttonVariants({ variant: primary ? "default" : "outline" }),
-      "max-w-full",
-    );
+function QuickActions() {
+  const linkClass = buttonVariants({ variant: "outline" });
 
   return (
     <section
@@ -217,25 +184,14 @@ function QuickActions({
         Acciones rápidas
       </h2>
       <ul className="flex flex-wrap gap-2">
-        {actions.map(({ key, href, Icon, label, groupName }, index) => (
-          <li key={key} className="max-w-full">
-            <Link href={href} className={linkClass(index === 0)}>
-              <Icon aria-hidden />
-              <span className="truncate">
-                {label}
-                <span className="font-normal opacity-80"> · {groupName}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
         <li>
-          <Link href={CREATE_GROUP_HREF} className={linkClass(false)}>
+          <Link href={CREATE_GROUP_HREF} className={linkClass}>
             <Plus aria-hidden />
             Crear grupo
           </Link>
         </li>
         <li>
-          <Link href={PAYMENTS_PATH} className={linkClass(false)}>
+          <Link href={PAYMENTS_PATH} className={linkClass}>
             <Receipt aria-hidden />
             Historial de pagos
           </Link>
@@ -391,11 +347,20 @@ function EmptyState() {
  * it inside <Suspense>. Recent payments load in their own boundary.
  */
 export async function DashboardOverview() {
-  const { db } = await requireUser(PATH);
+  const { db, user } = await requireUser(PATH);
 
   let groups: DashboardGroup[];
+  let pending: MyPendingPayment[] | null;
   try {
-    groups = (await loadDashboardGroups(db)).active;
+    // The own pending payments do not depend on the summary, so both load in parallel. If
+    // only they fail the page still renders, and the pending section says so.
+    [groups, pending] = await Promise.all([
+      loadDashboardGroups(db).then((g) => g.active),
+      loadMyPendingPayments(db, user.id).catch((error: unknown) => {
+        if (!(error instanceof DataLoadError)) throw error;
+        return null;
+      }),
+    ]);
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
@@ -412,11 +377,19 @@ export async function DashboardOverview() {
 
   return (
     <>
+      <PendingActions
+        payments={pending ?? []}
+        reviewGroups={led}
+        loadFailed={pending === null}
+      />
       <StatCards led={led} joined={joined} />
-      <QuickActions led={led} joined={joined} />
+      <QuickActions />
       <GroupsSnapshot groups={groups} />
       <Suspense fallback={<RecentPaymentsSkeleton />}>
         <RecentPayments />
+      </Suspense>
+      <Suspense fallback={<FxRateBannerSkeleton />}>
+        <FxRateBanner />
       </Suspense>
     </>
   );
