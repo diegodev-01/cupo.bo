@@ -83,8 +83,8 @@ export default function GroupPage(props: {
   // The back link sits outside Suspense so it shows while the group loads and in the inline
   // error state. The 404 case renders ./not-found.tsx, which has its own back link.
   return (
-    <div className="flex flex-col gap-2">
-      <BackLink href={GROUPS_HREF} label="Mis grupos" />
+    <div className="flex flex-col gap-2 mt-[-20px]">
+      <BackLink href={GROUPS_HREF} label="Mis grupos" className="self-start" />
       <Suspense fallback={<GroupPageSkeleton />}>
         <GroupView params={props.params} />
       </Suspense>
