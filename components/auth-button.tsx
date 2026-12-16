@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Button } from "./ui/button";
 import { getUser } from "@/lib/backend/server";
+import { InstallAppButton } from "./pwa/install-app-button";
 import { LogoutButton } from "./logout-button";
 
 export async function AuthButton() {
@@ -16,6 +17,7 @@ export async function AuthButton() {
         Hola, {user.email}
         <span className="sr-only"> — Mi perfil</span>
       </Link>
+      <InstallAppButton />
       <LogoutButton />
     </div>
   ) : (

@@ -15,6 +15,7 @@ import {
   GuestAuthActions,
   LandingAuthActions,
 } from "@/components/LandingAuthActions";
+import { InstallAppButton } from "@/components/pwa/install-app-button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -92,10 +93,11 @@ export default function Home() {
       <header className="border-b border-b-foreground/10">
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 py-2">
           <Wordmark />
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
             <Suspense fallback={<div className="h-8 w-44" aria-hidden />}>
               <LandingAuthActions size="sm" />
             </Suspense>
+            <InstallAppButton />
             <ThemeSwitcher />
           </div>
         </div>
