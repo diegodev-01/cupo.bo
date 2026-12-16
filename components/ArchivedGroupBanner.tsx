@@ -1,9 +1,10 @@
 "use client";
 
-import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, LogOut, Trash2 } from "lucide-react";
 import { restoreGroupAction } from "@/app/actions/group-lifecycle";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { DeleteGroupDialog } from "@/components/DeleteGroupDialog";
+import { LeaveGroupDialog } from "@/components/LeaveGroupDialog";
 
 /**
  * Top of an archived group's page, for its leaders: says what archived means and offers to
@@ -67,6 +68,58 @@ export function ArchivedGroupBanner({
             triggerClassName="text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
           />
         )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Top of an archived group's page, for its members: says what archived means and offers to
+ * leave. The catalog already disables subscribing, and the history stays available.
+ */
+export function MemberArchivedGroupBanner({
+  groupId,
+  groupName,
+  underReviewCount,
+}: {
+  groupId: string;
+  groupName: string;
+  underReviewCount: number;
+}) {
+  return (
+    <section
+      aria-labelledby="archived-banner-title"
+      className="flex flex-col gap-4 rounded-lg border border-amber-500/60 bg-amber-500/10 p-4 text-foreground"
+    >
+      <div className="flex items-start gap-3">
+        <Archive
+          aria-hidden="true"
+          className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300"
+        />
+        <div className="min-w-0">
+          <h2 id="archived-banner-title" className="font-semibold">
+            El líder archivó este grupo
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            No se crean cobros nuevos y no puedes suscribirte a servicios. Tu historial
+            de pagos se conserva. Si el líder lo restaura, volverá a funcionar con
+            normalidad; mientras tanto puedes salir del grupo.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <LeaveGroupDialog
+          groupId={groupId}
+          groupName={groupName}
+          underReviewCount={underReviewCount}
+          triggerLabel={
+            <>
+              <LogOut aria-hidden="true" />
+              Salir del grupo
+            </>
+          }
+          triggerClassName="text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
+        />
       </div>
     </section>
   );

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MemberArchivedGroupBanner } from "@/components/ArchivedGroupBanner";
 import { FocusRefresh } from "@/components/FocusRefresh";
 import { GroupHeader } from "@/components/GroupHeader";
 import { MemberGroupOptionsMenu } from "@/components/GroupOptionsMenu";
@@ -70,14 +71,26 @@ export async function MemberGroupDashboard({
       <GroupHeader
         groupName={groupName}
         role="MEMBER"
+        archived={data.archived}
+        // The banner of an archived group already offers to leave.
         actions={
-          <MemberGroupOptionsMenu
-            groupId={groupId}
-            groupName={groupName}
-            underReviewCount={data.underReviewCount}
-          />
+          data.archived ? undefined : (
+            <MemberGroupOptionsMenu
+              groupId={groupId}
+              groupName={groupName}
+              underReviewCount={data.underReviewCount}
+            />
+          )
         }
       />
+
+      {data.archived && (
+        <MemberArchivedGroupBanner
+          groupId={groupId}
+          groupName={groupName}
+          underReviewCount={data.underReviewCount}
+        />
+      )}
 
       <Section
         id="catalog"

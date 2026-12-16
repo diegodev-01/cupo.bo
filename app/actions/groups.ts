@@ -6,7 +6,11 @@ import { logError, text } from "@/lib/action-utils";
 import { requireUser } from "@/lib/auth";
 import { friendlyGroupError } from "@/lib/db-errors";
 import { setFlashSuccess } from "@/lib/flash";
-import { isValidInviteCode, type ActionState } from "@/lib/groups";
+import {
+  ARCHIVED_INVITE_MESSAGE,
+  isValidInviteCode,
+  type ActionState,
+} from "@/lib/groups";
 import {
   authorizeQrUpload,
   discardQr,
@@ -63,6 +67,9 @@ export async function joinGroupAction(inviteCode: string): Promise<ActionState> 
   const { data: groupId, error } = await db.rpc("join_group_by_invite", {
     p_invite_code: code,
   });
+  if (error?.message === "GROUP_ARCHIVED") {
+    return { error: ARCHIVED_INVITE_MESSAGE };
+  }
   if (error || !isUuid(groupId)) {
     logError("joinGroupAction: rpc failed", error);
     return {

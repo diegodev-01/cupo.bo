@@ -5,7 +5,13 @@ export type GroupInvite = {
   name: string;
   owner_name: string | null;
   member_count: number;
+  /** The group is archived: it accepts no new members. */
+  archived: boolean;
 };
+
+/** Shown instead of the join form when the invite belongs to an archived group. */
+export const ARCHIVED_INVITE_MESSAGE =
+  "Este grupo fue archivado y no acepta nuevos miembros.";
 
 export type ActionState = { error?: string; ok?: boolean } | undefined;
 
@@ -43,7 +49,12 @@ export async function getGroupByInvite(
   }
   if (!Array.isArray(data) || data.length === 0) return null;
   const row = data[0] as GroupInvite;
-  return { ...row, member_count: Number(row.member_count) };
+  // `archived` is missing until the migration that adds it is applied.
+  return {
+    ...row,
+    member_count: Number(row.member_count),
+    archived: row.archived === true,
+  };
 }
 
 // Control characters (tab, CR, LF, ...) are stripped by URL parsers, so "/\t/evil.com"

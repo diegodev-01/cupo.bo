@@ -343,7 +343,7 @@ Phases 1 to 4 are kept as the record of what was built on Supabase and Vercel. W
 
 **Technical Notes.**
 
-- The `get_group_by_invite(p_invite_code)` RPC returns `id`, `name`, `owner_name`, `member_count`. `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` for `anon` and `authenticated`.
+- The `get_group_by_invite(p_invite_code)` RPC returns `id`, `name`, `owner_name`, `member_count`, `archived`. `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` for `anon` and `authenticated`.
 - Server Action: `joinGroupAction` calls the `SECURITY DEFINER` `join_group_by_invite(p_invite_code)` RPC, which always inserts with `role = 'MEMBER'` (`ON CONFLICT DO NOTHING`, so an existing `LEADER` is never downgraded). The direct `INSERT` policy on `group_members` is removed.
 - `proxy.ts`: `/join/[inviteCode]` is public.
 - Screens: `app/join/[inviteCode]/page.tsx`, `components/CopyInviteLink.tsx`.

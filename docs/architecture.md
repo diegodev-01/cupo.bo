@@ -320,7 +320,7 @@ All are `SECURITY DEFINER` with `set search_path = ''` unless noted.
 | `current_period_start(billing_day, ref)` | helper (`IMMUTABLE`, not definer) | authenticated, service_role | Start of the billing period that contains `ref`. |
 | `latest_usd_bob_rate()` | helper | authenticated, service_role | Latest stored USD to BOB rate, `NULL` when the cache is empty. |
 | `has_approved_payment(service_id)` | helper | authenticated | The caller has an `ACTIVE` subscription to the service and an `APPROVED` record for the current period. |
-| `get_group_by_invite(code)` | RPC | anon, authenticated | Returns only `id`, `name`, `owner_name`, `member_count`. |
+| `get_group_by_invite(code)` | RPC | anon, authenticated | Returns only `id`, `name`, `owner_name`, `member_count`, `archived`. |
 | `join_group_by_invite(code)` | RPC | authenticated | Inserts the caller as `MEMBER`, never downgrades a `LEADER`. |
 | `create_group_service(p_group_id, p_service_id, ...)` | RPC (`SECURITY INVOKER`) | authenticated | Inserts the service (with the caller's id, so its QR can be uploaded first) and its credentials in one transaction. A null id raises `INVALID_SERVICE_ID`, an existing id `SERVICE_ID_TAKEN`. |
 | `cancel_service_subscription(subscription_id)` | RPC | authenticated | Cancels the caller's own subscription, frees the seat, keeps history and deletes receipt-less `PENDING` records. Errors `28000` and `SUBSCRIPTION_NOT_FOUND` (`P0002`, also for someone else's). |

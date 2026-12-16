@@ -10,7 +10,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { JoinGroupForm } from "@/components/JoinGroupForm";
-import { getGroupByInvite, isValidInviteCode } from "@/lib/groups";
+import {
+  ARCHIVED_INVITE_MESSAGE,
+  getGroupByInvite,
+  isValidInviteCode,
+} from "@/lib/groups";
 import { createClient, getUser } from "@/lib/backend/server";
 
 async function JoinCard({
@@ -51,7 +55,11 @@ async function JoinCard({
     <Card>
       <CardHeader>
         <CardTitle className="text-2xl">{group.name}</CardTitle>
-        <CardDescription>Te invitaron a unirte a este grupo.</CardDescription>
+        <CardDescription>
+          {group.archived
+            ? "Este grupo está archivado."
+            : "Te invitaron a unirte a este grupo."}
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <dl className="grid grid-cols-2 gap-2 text-sm">
@@ -61,7 +69,18 @@ async function JoinCard({
           <dd>{group.member_count}</dd>
         </dl>
 
-        {!user ? (
+        {group.archived ? (
+          <div className="flex flex-col gap-2">
+            <p role="status" className="text-sm text-muted-foreground">
+              {ARCHIVED_INVITE_MESSAGE}
+            </p>
+            {isMember && (
+              <Button asChild className="w-full">
+                <Link href={`/dashboard/groups/${group.id}`}>Ir al grupo</Link>
+              </Button>
+            )}
+          </div>
+        ) : !user ? (
           <div className="flex flex-col gap-2">
             <Button asChild className="w-full">
               <Link href={`/auth/login?next=${next}`}>
