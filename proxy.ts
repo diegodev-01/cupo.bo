@@ -13,8 +13,10 @@ export const config = {
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
      * - images - .svg, .png, .jpg, .jpeg, .gif, .webp
+     * - PWA files the browser fetches without cookies: sw.js, manifest.webmanifest and the
+     *   generated icon routes (icon/<size>, icon-maskable, apple-icon)
      * Feel free to modify this pattern to include more paths.
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|sw\\.js$|manifest\\.webmanifest$|icon/|icon-maskable$|apple-icon$).*)",
   ],
 };

@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { AppToaster } from "@/components/app-toaster";
 import { BackendAuthBootstrap } from "@/components/BackendAuthBootstrap";
 import { FlashToast } from "@/components/flash-toast";
+import { RegisterServiceWorker } from "@/components/pwa/register-sw";
 import "./globals.css";
 
 const defaultUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
@@ -33,6 +34,11 @@ export const metadata: Metadata = {
     title: siteTitle,
     description: siteDescription,
   },
+  appleWebApp: {
+    capable: true,
+    title: "cupo.bo",
+    statusBarStyle: "default",
+  },
 };
 
 // `cover` lets env(safe-area-inset-*) report real values on iOS (used by the bottom tab bar).
@@ -40,6 +46,11 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // Match --background in globals.css (light: 0 0% 100%, dark: 0 0% 3.9%).
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+  ],
 };
 
 const geistSans = Geist({
@@ -63,6 +74,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <BackendAuthBootstrap />
+          <RegisterServiceWorker />
           <AppToaster />
           {/* useSearchParams needs Suspense with cacheComponents. */}
           <Suspense fallback={null}>

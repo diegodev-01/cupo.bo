@@ -14,6 +14,28 @@ const nextConfig: NextConfig = {
       { source: "/protected", destination: "/dashboard", permanent: true },
     ];
   },
+  // Service worker headers from the Next.js PWA guide: never cache the worker file itself.
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          {
+            key: "Content-Type",
+            value: "application/javascript; charset=utf-8",
+          },
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'self'; script-src 'self'",
+          },
+        ],
+      },
+    ];
+  },
   partialPrefetching: true,
   experimental: {
     serverActions: {
