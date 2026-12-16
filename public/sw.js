@@ -44,7 +44,7 @@ self.addEventListener("push", (event) => {
   const options = {
     body: asText(data.body, 300),
     icon: "/icon/192",
-    badge: "/icon/192",
+    badge: "/icon-badge",
     data: { url: asText(data.url, 500) },
   };
   const tag = asText(data.tag, 100);

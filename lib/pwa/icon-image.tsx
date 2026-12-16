@@ -68,3 +68,41 @@ export function renderPwaIcon(size: number, variant: PwaIconVariant) {
     { width: size, height: size },
   );
 }
+
+// Android notification badges keep only the alpha channel, so the mark must be a single solid
+// color on a transparent background. The weave is lost (all arcs are white), so the arcs
+// merge where they cross. The stroke stays at the regular width: a thicker one closes the
+// openings and the mark turns into a blob at the ~24px the status bar shows.
+const BADGE_STROKE_WIDTH = MARK_STROKE_WIDTH;
+
+export function renderBadgeIcon(size: number) {
+  const markSize = Math.round(size * 0.9);
+
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg
+          width={markSize}
+          height={markSize}
+          viewBox={MARK_VIEWBOX}
+          fill="none"
+          strokeWidth={BADGE_STROKE_WIDTH}
+          strokeLinecap="round"
+        >
+          {MARK_LAYERS.map((layer) => (
+            <path key={layer.key} d={layer.d} stroke="#FFFFFF" />
+          ))}
+        </svg>
+      </div>
+    ),
+    { width: size, height: size },
+  );
+}
