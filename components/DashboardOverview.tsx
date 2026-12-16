@@ -110,11 +110,13 @@ function StatCards({
     );
   }
 
-  if (joined.length > 0) {
+  // A leader can also subscribe to services in their own group, so count every group.
+  const myPending = sum([...led, ...joined], (g) => g.myPendingCount);
+  if (myPending > 0 || joined.length > 0) {
     stats.push({
       key: "my-pending",
       label: "Mis pagos pendientes",
-      value: String(sum(joined, (g) => g.myPendingCount)),
+      value: String(myPending),
       caption: "De este periodo",
     });
   }
@@ -151,7 +153,7 @@ function QuickActions({
     .filter((g) => g.pendingReviews > 0)
     .sort((a, b) => b.pendingReviews - a.pendingReviews)
     .slice(0, ACTIONS_PER_KIND);
-  const pay = joined
+  const pay = [...led, ...joined]
     .filter((g) => g.myPendingCount > 0)
     .sort((a, b) => b.myPendingCount - a.myPendingCount)
     .slice(0, ACTIONS_PER_KIND);
