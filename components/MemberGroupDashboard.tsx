@@ -1,8 +1,9 @@
+import Link from "next/link";
 import { FocusRefresh } from "@/components/FocusRefresh";
-import { PaymentHistoryTable } from "@/components/PaymentHistoryTable";
 import { ServiceCatalog } from "@/components/ServiceCatalog";
 import { SubscriptionPaymentCard } from "@/components/SubscriptionPaymentCard";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { DataLoadError, loadMemberData } from "@/lib/billing/queries";
 import { formatRateDate } from "@/lib/fx/format";
 import { getLaPazDate } from "@/lib/fx/exchange-rate";
@@ -98,7 +99,12 @@ export async function MemberGroupDashboard({
       </Section>
 
       <Section id="history" title="Mi historial de pagos">
-        <PaymentHistoryTable rows={data.history} idPrefix="member-history" />
+        <Link
+          href={`/dashboard/payments?group=${groupId}`}
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          Ver historial de pagos
+        </Link>
       </Section>
     </div>
   );

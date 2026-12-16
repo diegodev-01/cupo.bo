@@ -436,7 +436,6 @@ export async function loadLeaderData(
     services,
     collections: summarize(serviceRows, records, today),
     queue: buildQueue(queueRecords, receiptUrls),
-    history: records.map(toHistoryRow),
   };
 }
 
@@ -610,7 +609,6 @@ export async function loadMemberData(
   return {
     catalog,
     subscriptions,
-    history: records.map(toHistoryRow),
     rate: fx,
   };
 }

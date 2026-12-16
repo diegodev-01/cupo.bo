@@ -1,10 +1,11 @@
+import Link from "next/link";
 import { CollectionSummary } from "@/components/CollectionSummary";
 import { CopyInviteLink } from "@/components/CopyInviteLink";
 import { FocusRefresh } from "@/components/FocusRefresh";
-import { PaymentHistoryTable } from "@/components/PaymentHistoryTable";
 import { ReceiptReviewQueue } from "@/components/ReceiptReviewQueue";
 import { ServiceManager } from "@/components/ServiceManager";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -111,7 +112,12 @@ export async function LeaderGroupDashboard({
       </Section>
 
       <Section id="history" title="Historial de pagos">
-        <PaymentHistoryTable rows={data.history} showMember idPrefix="leader-history" />
+        <Link
+          href={`/dashboard/payments?group=${groupId}`}
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          Ver historial de pagos
+        </Link>
       </Section>
 
       <Section id="services" title="Servicios">
