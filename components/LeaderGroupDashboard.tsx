@@ -16,6 +16,7 @@ import {
 import { DataLoadError, loadLeaderData } from "@/lib/billing/queries";
 import { getLaPazDate } from "@/lib/fx/exchange-rate";
 import { getSiteOrigin } from "@/lib/site";
+import { buildMemberPaymentUrl } from "@/lib/whatsapp";
 import { createClient } from "@/lib/backend/server";
 
 function Section({
@@ -71,7 +72,7 @@ export async function LeaderGroupDashboard({
       </p>
     );
   }
-  const groupUrl = `${origin}/dashboard/groups/${groupId}`;
+  const paymentUrl = buildMemberPaymentUrl(origin, groupId);
 
   return (
     <div className="flex flex-col gap-8 md:gap-10">
@@ -107,7 +108,9 @@ export async function LeaderGroupDashboard({
         <ReceiptReviewQueue
           items={data.queue}
           groupId={groupId}
-          groupUrl={groupUrl}
+          groupName={groupName}
+          paymentUrl={paymentUrl}
+          today={today}
         />
       </Section>
 

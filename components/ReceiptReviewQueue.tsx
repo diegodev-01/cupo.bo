@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { MessageCircle } from "lucide-react";
+import { useOptimistic, useRef, useState, useTransition } from "react";
+import toast from "react-hot-toast";
+import { BellRing, MessageCircle } from "lucide-react";
 import {
   markReminderSentAction,
   validatePaymentAction,
@@ -176,17 +177,30 @@ const PHONE_SOURCE_LABEL = {
   group: "registrado por el líder",
 } as const;
 
+const NO_PHONE_TOAST_ID = "reminder.no_phone";
+
 function QueueRow({
   item,
   groupId,
-  groupUrl,
+  groupName,
+  paymentUrl,
+  today,
 }: {
   item: QueueItem;
   groupId: string;
-  groupUrl: string;
+  groupName: string;
+  paymentUrl: string;
+  today: string;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [phoneDialogOpen, setPhoneDialogOpen] = useState(false);
+  // Shows "now" while the action runs. React drops it when the transition ends: on success the
+  // refreshed server data already carries the saved time, on error it falls back to the old one.
+  const [lastRemindedAt, setOptimisticRemindedAt] = useOptimistic(item.lastRemindedAt);
+  // Synchronous guard: `pending` only turns true after the next render, so a fast double click
+  // could still start two reminders.
+  const reminding = useRef(false);
 
   const isReview = item.status === "UNDER_REVIEW";
   const isUnpaid = item.status === "PENDING" || item.status === "REJECTED";
@@ -201,13 +215,33 @@ function QueueRow({
     });
   };
 
-  const remind = () => {
+  // The link itself opens WhatsApp (no preventDefault), so the browser treats it as a user
+  // navigation and does not block the new tab. This only records the reminder.
+  const remind = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (pending || reminding.current) {
+      event.preventDefault();
+      return;
+    }
+    reminding.current = true;
     setError(null);
     startTransition(async () => {
-      const result = await markReminderSentAction(item.id);
-      notifyResult(result, "reminder.marked");
-      if (result?.error) setError(result.error);
+      setOptimisticRemindedAt(new Date().toISOString());
+      try {
+        const result = await markReminderSentAction(item.id);
+        notifyResult(result, "reminder.marked");
+        if (result?.error) setError(result.error);
+      } finally {
+        reminding.current = false;
+      }
     });
+  };
+
+  const remindWithoutPhone = () => {
+    toast.error(
+      `${item.memberName} no tiene WhatsApp registrado. Agrega un número para enviarle recordatorios.`,
+      { id: NO_PHONE_TOAST_ID },
+    );
+    setPhoneDialogOpen(true);
   };
 
   const whatsappUrl = isUnpaid
@@ -218,7 +252,10 @@ function QueueRow({
         amountBob: item.amountBob,
         amountUsd: item.amountUsd,
         periodLabel: formatPeriodLabel(item.periodStart),
-        groupUrl,
+        groupName,
+        dueDate: item.dueDate,
+        today,
+        paymentUrl,
       })
     : null;
 
@@ -249,9 +286,15 @@ function QueueRow({
             {item.submittedAt
               ? `Enviado ${formatDateTime(item.submittedAt)}`
               : `Vence ${formatDay(item.dueDate)}`}
-            {isUnpaid && item.lastRemindedAt &&
-              ` · Último recordatorio ${formatDateTime(item.lastRemindedAt)}`}
           </p>
+          {isUnpaid && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <BellRing className="size-3.5 shrink-0" aria-hidden="true" />
+              {lastRemindedAt
+                ? `Último recordatorio: ${formatDateTime(lastRemindedAt)}`
+                : "Nunca recordado"}
+            </p>
+          )}
           {isUnpaid && (
             <p className="text-xs text-muted-foreground">
               {item.memberPhone && item.memberPhoneSource ? (
@@ -304,20 +347,41 @@ function QueueRow({
             groupPhone={item.memberGroupPhone}
             profilePhone={item.memberProfilePhone}
             disabled={pending}
+            open={phoneDialogOpen}
+            onOpenChange={setPhoneDialogOpen}
           />
         )}
-        {whatsappUrl && (
-          <Button asChild variant="outline" size="sm">
+        {isUnpaid && whatsappUrl && (
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className={pending ? "pointer-events-none opacity-50" : undefined}
+          >
             <a
               href={whatsappUrl}
               target="_blank"
-              rel="noopener"
+              rel="noopener noreferrer"
               onClick={remind}
+              aria-disabled={pending || undefined}
               aria-label={`Recordar por WhatsApp a ${item.memberName}`}
             >
               <MessageCircle aria-hidden="true" />
               Recordar por WhatsApp
             </a>
+          </Button>
+        )}
+        {isUnpaid && !whatsappUrl && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={remindWithoutPhone}
+            disabled={pending}
+            aria-label={`Recordar por WhatsApp a ${item.memberName}`}
+          >
+            <MessageCircle aria-hidden="true" />
+            Recordar por WhatsApp
           </Button>
         )}
       </div>
@@ -333,11 +397,16 @@ function QueueRow({
 export function ReceiptReviewQueue({
   items,
   groupId,
-  groupUrl,
+  groupName,
+  paymentUrl,
+  today,
 }: {
   items: QueueItem[];
   groupId: string;
-  groupUrl: string;
+  groupName: string;
+  paymentUrl: string;
+  /** Today in La Paz (YYYY-MM-DD), to word the due date as "vence" or "venció". */
+  today: string;
 }) {
   if (items.length === 0) {
     return (
@@ -353,7 +422,9 @@ export function ReceiptReviewQueue({
           key={item.id}
           item={item}
           groupId={groupId}
-          groupUrl={groupUrl}
+          groupName={groupName}
+          paymentUrl={paymentUrl}
+          today={today}
         />
       ))}
     </ul>

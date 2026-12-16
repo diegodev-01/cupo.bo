@@ -27,6 +27,9 @@ type Props = {
   /** The member's own number (E.164), if any. It takes priority over the group number. */
   profilePhone: string | null;
   disabled?: boolean;
+  /** Controlled mode: lets the parent open the dialog (for example from a reminder button). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 /** Lets the leader set or clear the group-scoped fallback phone of a member. */
@@ -37,12 +40,30 @@ export function MemberPhoneDialog({
   groupPhone,
   profilePhone,
   disabled,
+  open: openProp,
+  onOpenChange,
 }: Props) {
   const initial = groupPhone ? formatPhoneDisplay(groupPhone) : "";
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setOpenState(next);
+    onOpenChange?.(next);
+  };
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  // Start from the value saved now, not from what was typed in an earlier session. Done while
+  // rendering so it also applies when the parent opens the dialog.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setValue(initial);
+      setError(null);
+    }
+  }
 
   const fieldId = `member-phone-${groupId}-${memberId}`;
 
@@ -75,11 +96,6 @@ export function MemberPhoneDialog({
       onOpenChange={(next) => {
         if (pending) return;
         setOpen(next);
-        if (next) {
-          // Start from the value saved now, not from what was typed in an earlier session.
-          setValue(initial);
-          setError(null);
-        }
       }}
     >
       <DialogTrigger asChild>
