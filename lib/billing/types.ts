@@ -24,12 +24,22 @@ export type HistoryRow = {
   reviewedAt: string | null;
 };
 
+/** Where the phone used to remind a member comes from. */
+export type MemberPhoneSource = "profile" | "group";
+
 /** An item of the leader's review queue. */
 export type QueueItem = {
   id: string;
   status: PaymentStatus;
+  memberId: string;
   memberName: string;
+  /** Effective reminder phone (E.164): the member's profile phone, else the group contact phone. */
   memberPhone: string | null;
+  memberPhoneSource: MemberPhoneSource | null;
+  /** The member's own number (read-only for the leader). */
+  memberProfilePhone: string | null;
+  /** The number the leader registered for this member in this group (editable). */
+  memberGroupPhone: string | null;
   serviceName: string;
   periodStart: string;
   dueDate: string;

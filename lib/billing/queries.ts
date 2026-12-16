@@ -9,6 +9,7 @@ import type {
   DashboardGroup,
   HistoryRow,
   ManagedService,
+  MemberPhoneSource,
   PaymentStatus,
   QueueItem,
 } from "@/lib/billing/types";
@@ -108,7 +109,8 @@ type FlatRecord = {
   serviceName: string;
   billingDay: number;
   memberName: string;
-  memberPhone: string | null;
+  /** The member's own profile phone (E.164). */
+  profilePhone: string | null;
 };
 
 function flatten(rows: RecordRow[]): FlatRecord[] {
@@ -126,7 +128,7 @@ function flatten(rows: RecordRow[]): FlatRecord[] {
       serviceName: service.name,
       billingDay: service.billing_day,
       memberName: profile?.full_name?.trim() || "Miembro sin nombre",
-      memberPhone: profile?.whatsapp_phone ?? null,
+      profilePhone: profile?.whatsapp_phone ?? null,
     });
   }
   return out;
@@ -432,25 +434,65 @@ function summarize(
   return out;
 }
 
-function buildQueue(records: FlatRecord[], receiptUrls: Map<string, string>) {
-  const toItem = (r: FlatRecord): QueueItem => ({
-    id: r.row.id,
-    status: r.row.status,
-    memberName: r.memberName,
-    memberPhone: r.memberPhone,
-    serviceName: r.serviceName,
-    periodStart: r.row.period_start,
-    dueDate: r.row.due_date,
-    amountUsd: Number(r.row.amount_usd),
-    amountBob: Number(r.row.amount_bob),
-    submittedAt: r.row.submitted_at,
-    lastRemindedAt: r.row.last_reminded_at,
-    needsReminder: r.row.needs_reminder,
-    receiptUrl: r.row.receipt_path
-      ? (receiptUrls.get(r.row.receipt_path) ?? null)
-      : null,
-    rejectionReason: r.row.rejection_reason,
-  });
+/**
+ * The phone used to remind a member: their own profile number wins; the number the leader
+ * registered for the group is only a fallback.
+ */
+export function resolveMemberPhone(
+  profilePhone: string | null,
+  groupPhone: string | null,
+): { phone: string | null; source: MemberPhoneSource | null } {
+  if (profilePhone) return { phone: profilePhone, source: "profile" };
+  if (groupPhone) return { phone: groupPhone, source: "group" };
+  return { phone: null, source: null };
+}
+
+type ContactPhoneRow = { user_id: string; contact_phone: string | null };
+
+/** Contact phones the leader registered, by user id. RLS lets members read their group's rows. */
+async function loadGroupContactPhones(db: Db, groupId: string) {
+  const { data, error } = await db
+    .from("group_members")
+    .select("user_id, contact_phone")
+    .eq("group_id", groupId)
+    .returns<ContactPhoneRow[]>();
+  check("contact phones", error);
+  return new Map(
+    (data ?? []).map((m) => [m.user_id, m.contact_phone] as const),
+  );
+}
+
+function buildQueue(
+  records: FlatRecord[],
+  receiptUrls: Map<string, string>,
+  groupPhones: Map<string, string | null>,
+) {
+  const toItem = (r: FlatRecord): QueueItem => {
+    const groupPhone = groupPhones.get(r.userId) ?? null;
+    const effective = resolveMemberPhone(r.profilePhone, groupPhone);
+    return {
+      id: r.row.id,
+      status: r.row.status,
+      memberId: r.userId,
+      memberName: r.memberName,
+      memberPhone: effective.phone,
+      memberPhoneSource: effective.source,
+      memberProfilePhone: r.profilePhone,
+      memberGroupPhone: groupPhone,
+      serviceName: r.serviceName,
+      periodStart: r.row.period_start,
+      dueDate: r.row.due_date,
+      amountUsd: Number(r.row.amount_usd),
+      amountBob: Number(r.row.amount_bob),
+      submittedAt: r.row.submitted_at,
+      lastRemindedAt: r.row.last_reminded_at,
+      needsReminder: r.row.needs_reminder,
+      receiptUrl: r.row.receipt_path
+        ? (receiptUrls.get(r.row.receipt_path) ?? null)
+        : null,
+      rejectionReason: r.row.rejection_reason,
+    };
+  };
 
   const review = records
     .filter((r) => r.row.status === "UNDER_REVIEW")
@@ -476,7 +518,7 @@ export async function loadLeaderData(
   groupId: string,
   today: string,
 ) {
-  const [servicesRes, seats, records] = await Promise.all([
+  const [servicesRes, seats, records, groupPhones] = await Promise.all([
     db
       .from("group_services")
       .select(
@@ -487,6 +529,7 @@ export async function loadLeaderData(
       .returns<ServiceRow[]>(),
     loadSeatCounts(db, groupId),
     loadGroupRecords(db, groupId),
+    loadGroupContactPhones(db, groupId),
   ]);
   check("services", servicesRes.error);
   const serviceRows = servicesRes.data ?? [];
@@ -532,7 +575,7 @@ export async function loadLeaderData(
   return {
     services,
     collections: summarize(serviceRows, records, today),
-    queue: buildQueue(queueRecords, receiptUrls),
+    queue: buildQueue(queueRecords, receiptUrls, groupPhones),
   };
 }
 

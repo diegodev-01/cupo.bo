@@ -14,6 +14,7 @@ export const SUCCESS_MESSAGES = {
   "payment.rejected": "Pago rechazado.",
   "reminder.marked": "Recordatorio registrado.",
   "profile.updated": "Perfil actualizado.",
+  "member.phone_updated": "Teléfono del miembro actualizado.",
 } as const;
 
 export type ToastKey = keyof typeof SUCCESS_MESSAGES;

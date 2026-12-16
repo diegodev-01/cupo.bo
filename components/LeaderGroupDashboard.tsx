@@ -104,7 +104,11 @@ export async function LeaderGroupDashboard({
         title="Por revisar y pendientes"
         description="Comprobantes en revisión primero, luego pagos sin pagar."
       >
-        <ReceiptReviewQueue items={data.queue} groupUrl={groupUrl} />
+        <ReceiptReviewQueue
+          items={data.queue}
+          groupId={groupId}
+          groupUrl={groupUrl}
+        />
       </Section>
 
       <Section id="history" title="Historial de pagos">

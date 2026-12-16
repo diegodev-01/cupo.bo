@@ -7,6 +7,7 @@ import {
   validatePaymentAction,
 } from "@/app/actions/payments";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { MemberPhoneDialog } from "@/components/MemberPhoneDialog";
 import { PaymentStatusBadge } from "@/components/PaymentStatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { formatDateTime, formatDay, formatPeriodLabel } from "@/lib/billing/form
 import type { QueueItem } from "@/lib/billing/types";
 import { formatBob, formatUsd } from "@/lib/fx/format";
 import { notifyResult } from "@/lib/notify";
+import { formatPhoneDisplay } from "@/lib/phone";
 import { REJECTION_REASON_MAX } from "@/lib/validation";
 import { buildWhatsAppReminderUrl } from "@/lib/whatsapp";
 
@@ -169,7 +171,20 @@ function RejectDialog({
   );
 }
 
-function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
+const PHONE_SOURCE_LABEL = {
+  profile: "del perfil",
+  group: "registrado por el líder",
+} as const;
+
+function QueueRow({
+  item,
+  groupId,
+  groupUrl,
+}: {
+  item: QueueItem;
+  groupId: string;
+  groupUrl: string;
+}) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -237,6 +252,21 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
             {isUnpaid && item.lastRemindedAt &&
               ` · Último recordatorio ${formatDateTime(item.lastRemindedAt)}`}
           </p>
+          {isUnpaid && (
+            <p className="text-xs text-muted-foreground">
+              {item.memberPhone && item.memberPhoneSource ? (
+                <>
+                  WhatsApp:{" "}
+                  <span className="tabular-nums">
+                    {formatPhoneDisplay(item.memberPhone)}
+                  </span>{" "}
+                  ({PHONE_SOURCE_LABEL[item.memberPhoneSource]})
+                </>
+              ) : (
+                "Sin teléfono para recordatorios"
+              )}
+            </p>
+          )}
           {item.status === "REJECTED" && item.rejectionReason && (
             <p className="text-xs text-muted-foreground">
               Motivo: {item.rejectionReason}
@@ -266,6 +296,16 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
         {isReview && (
           <RejectDialog item={item} disabled={pending} onError={setError} />
         )}
+        {isUnpaid && (
+          <MemberPhoneDialog
+            groupId={groupId}
+            memberId={item.memberId}
+            memberName={item.memberName}
+            groupPhone={item.memberGroupPhone}
+            profilePhone={item.memberProfilePhone}
+            disabled={pending}
+          />
+        )}
         {whatsappUrl && (
           <Button asChild variant="outline" size="sm">
             <a
@@ -292,9 +332,11 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
 /** Payments waiting for the leader: receipts to review first, then unpaid ones. */
 export function ReceiptReviewQueue({
   items,
+  groupId,
   groupUrl,
 }: {
   items: QueueItem[];
+  groupId: string;
   groupUrl: string;
 }) {
   if (items.length === 0) {
@@ -307,7 +349,12 @@ export function ReceiptReviewQueue({
   return (
     <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
       {items.map((item) => (
-        <QueueRow key={item.id} item={item} groupUrl={groupUrl} />
+        <QueueRow
+          key={item.id}
+          item={item}
+          groupId={groupId}
+          groupUrl={groupUrl}
+        />
       ))}
     </ul>
   );

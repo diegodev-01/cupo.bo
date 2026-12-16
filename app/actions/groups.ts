@@ -17,6 +17,7 @@ import {
   checkQrFile,
   isUuid,
   parseCredentialInput,
+  parsePhoneInput,
   parseServiceInput,
   validateGroupName,
 } from "@/lib/validation";
@@ -342,5 +343,47 @@ export async function upsertCredentialsAction(
   }
 
   revalidatePath(`/dashboard/groups/${loaded.service.group_id}`);
+  return { ok: true };
+}
+
+// 6. El líder registra (o borra) el teléfono de contacto de un miembro dentro del grupo. Es solo
+// un respaldo: el teléfono del perfil del miembro tiene prioridad. La función de BD verifica que
+// quien llama sea líder del grupo y que el destino sea miembro; no se toca el perfil ajeno.
+export async function setMemberContactPhoneAction(
+  groupId: string,
+  userId: string,
+  phone: string,
+): Promise<ActionState> {
+  if (!isUuid(groupId)) return { error: "Grupo no válido." };
+  if (typeof userId !== "string" || userId.length < 1 || userId.length > 128) {
+    return { error: "Miembro no válido." };
+  }
+  if (typeof phone !== "string") return { error: "Teléfono no válido." };
+
+  const parsed = parsePhoneInput(phone);
+  if ("error" in parsed) return { error: parsed.error };
+
+  const { db } = await requireUser();
+
+  const { error } = await db.rpc("set_member_contact_phone", {
+    p_group: groupId,
+    p_user: userId,
+    p_phone: parsed.phone,
+  });
+  if (error) {
+    logError("setMemberContactPhoneAction: rpc failed", error);
+    if (error.message === "NOT_GROUP_LEADER" || error.code === "42501") {
+      return { error: "Solo el líder del grupo puede editar este teléfono." };
+    }
+    if (error.message === "MEMBER_NOT_FOUND") {
+      return { error: "Este miembro ya no pertenece al grupo." };
+    }
+    if (error.message === "INVALID_PHONE") {
+      return { error: "El teléfono no tiene un formato válido." };
+    }
+    return { error: "No se pudo guardar el teléfono. Inténtalo de nuevo." };
+  }
+
+  revalidatePath(`/dashboard/groups/${groupId}`);
   return { ok: true };
 }
