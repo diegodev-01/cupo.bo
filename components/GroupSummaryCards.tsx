@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 const CARD_LINK =
   "block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-function servicesLabel(count: number) {
+export function servicesLabel(count: number) {
   return count === 1 ? "1 servicio" : `${count} servicios`;
 }
 
@@ -79,34 +79,6 @@ export function LeaderGroupCard({ group }: { group: DashboardGroup }) {
                 : `${group.unpaidCount} pagos sin pagar`}
           </p>
         </CardContent>
-      </Card>
-    </Link>
-  );
-}
-
-export function MemberGroupCard({ group }: { group: DashboardGroup }) {
-  const upToDate = group.myPendingCount === 0;
-  return (
-    <Link href={`/dashboard/groups/${group.groupId}`} className={CARD_LINK}>
-      <Card className="h-full transition-colors hover:bg-accent">
-        <CardHeader className="space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <CardTitle className="min-w-0 break-words text-lg">{group.groupName}</CardTitle>
-            <Badge
-              variant={upToDate ? "secondary" : "default"}
-              className="shrink-0"
-            >
-              {upToDate
-                ? "Al día"
-                : group.myPendingCount === 1
-                  ? "1 pago pendiente"
-                  : `${group.myPendingCount} pagos pendientes`}
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {servicesLabel(group.servicesCount)}
-          </p>
-        </CardHeader>
       </Card>
     </Link>
   );

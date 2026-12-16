@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FocusRefresh } from "@/components/FocusRefresh";
 import { GroupHeader } from "@/components/GroupHeader";
+import { MemberGroupOptionsMenu } from "@/components/GroupOptionsMenu";
 import { ServiceCatalog } from "@/components/ServiceCatalog";
 import { SubscriptionPaymentCard } from "@/components/SubscriptionPaymentCard";
 import { buttonVariants } from "@/components/ui/button";
@@ -66,7 +67,17 @@ export async function MemberGroupDashboard({
     <div className="flex flex-col gap-8 md:gap-10">
       <FocusRefresh />
 
-      <GroupHeader groupName={groupName} role="MEMBER" />
+      <GroupHeader
+        groupName={groupName}
+        role="MEMBER"
+        actions={
+          <MemberGroupOptionsMenu
+            groupId={groupId}
+            groupName={groupName}
+            underReviewCount={data.underReviewCount}
+          />
+        }
+      />
 
       <Section
         id="catalog"

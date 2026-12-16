@@ -12,10 +12,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
-import {
-  LeaderGroupCard,
-  MemberGroupCard,
-} from "@/components/GroupSummaryCards";
+import { LeaderGroupCard } from "@/components/GroupSummaryCards";
+import { MemberGroupListItem } from "@/components/MemberGroupListItem";
 import { PaymentStatusBadge } from "@/components/PaymentStatusBadge";
 import { RecentPaymentsSkeleton, STAT_GRID } from "@/components/skeletons";
 import { buttonVariants } from "@/components/ui/button";
@@ -267,15 +265,15 @@ function GroupsSnapshot({ groups }: { groups: DashboardGroup[] }) {
         </Link>
       </div>
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {shown.map((g) => (
-          <li key={g.groupId}>
-            {g.role === "LEADER" ? (
+        {shown.map((g) =>
+          g.role === "LEADER" ? (
+            <li key={g.groupId}>
               <LeaderGroupCard group={g} />
-            ) : (
-              <MemberGroupCard group={g} />
-            )}
-          </li>
-        ))}
+            </li>
+          ) : (
+            <MemberGroupListItem key={g.groupId} group={g} />
+          ),
+        )}
       </ul>
     </section>
   );

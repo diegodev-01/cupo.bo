@@ -798,10 +798,17 @@ export async function loadMemberData(
     };
   });
 
+  // Receipts of the caller that wait for the leader: they stay with the leader if the caller
+  // leaves the group.
+  const underReviewCount = records.filter(
+    (r) => r.row.status === "UNDER_REVIEW",
+  ).length;
+
   return {
     archived,
     catalog,
     subscriptions,
+    underReviewCount,
     rate: fx,
   };
 }

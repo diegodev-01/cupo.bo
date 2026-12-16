@@ -4,8 +4,8 @@ import { createClient, getUser } from "@/lib/backend/server";
 import {
   ArchivedGroupCard,
   LeaderGroupCard,
-  MemberGroupCard,
 } from "@/components/GroupSummaryCards";
+import { MemberGroupListItem } from "@/components/MemberGroupListItem";
 import { DataLoadError, loadDashboardGroups } from "@/lib/billing/queries";
 import type { DashboardGroup } from "@/lib/billing/types";
 
@@ -68,9 +68,7 @@ export async function DashboardSummary() {
         ) : (
           <ul className={GRID}>
             {joined.map((g) => (
-              <li key={g.groupId}>
-                <MemberGroupCard group={g} />
-              </li>
+              <MemberGroupListItem key={g.groupId} group={g} />
             ))}
           </ul>
         )}
