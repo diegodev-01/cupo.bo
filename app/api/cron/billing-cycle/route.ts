@@ -3,6 +3,7 @@ import { logError } from "@/lib/action-utils";
 import { verifyCronRequest } from "@/lib/cron";
 import { getLaPazDate, getTodayExchangeRate } from "@/lib/fx/exchange-rate";
 import { getAdminClient } from "@/lib/backend/admin";
+import { sendDailyPushReminders } from "@/lib/push/reminders";
 
 // verifyCronRequest reads request.headers, which keeps this handler dynamic under Cache
 // Components: it is never prerendered or cached.
@@ -39,6 +40,10 @@ export async function GET(request: NextRequest) {
   }
 
   const result = (data ?? {}) as { created?: number; flagged?: number };
+
+  // Never throws: a push failure (or push being off) must not fail the billing run.
+  const pushed = await sendDailyPushReminders(today);
+
   return Response.json(
     {
       today,
@@ -46,6 +51,7 @@ export async function GET(request: NextRequest) {
       source: fx.source,
       created: result.created ?? 0,
       flagged: result.flagged ?? 0,
+      pushed,
     },
     { headers: NO_STORE },
   );

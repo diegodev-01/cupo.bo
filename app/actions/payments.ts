@@ -1,10 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { logError } from "@/lib/action-utils";
 import type { ActionState } from "@/lib/groups";
 import { ensureProfile, requireUser } from "@/lib/auth";
 import type { createClient } from "@/lib/backend/server";
+import { getLaPazDate } from "@/lib/fx/exchange-rate";
+import {
+  buildPaymentApprovedPayload,
+  buildPaymentRejectedPayload,
+  buildPaymentReminderPayload,
+  type PaymentPushInfo,
+} from "@/lib/push/payloads";
+import { sendPushToUser } from "@/lib/push/send";
 import {
   authorizeReceiptUpload,
   discardFailedReceipt,
@@ -82,14 +91,23 @@ async function isLeaderOf(
 type RecordContext = {
   id: string;
   groupId: string;
+  /** The subscriber, who owns the payment (the target of push notifications). */
+  subscriberId: string;
+  dueDate: string;
+  push: PaymentPushInfo;
 };
 
 type RecordRow = {
   id: string;
+  period_start: string;
+  due_date: string;
+  amount_bob: number | string;
   service_subscriptions: SubscriptionEmbed | SubscriptionEmbed[] | null;
 };
+type ServiceEmbed = { group_id: string; name: string };
 type SubscriptionEmbed = {
-  group_services: { group_id: string } | { group_id: string }[] | null;
+  user_id: string;
+  group_services: ServiceEmbed | ServiceEmbed[] | null;
 };
 
 function one<T>(value: T | T[] | null | undefined): T | null {
@@ -104,7 +122,10 @@ async function loadRecordContext(
 ): Promise<{ error: string } | { ctx: RecordContext }> {
   const { data, error } = await db
     .from("payment_records")
-    .select("id, service_subscriptions!inner(group_services!inner(group_id))")
+    .select(
+      "id, period_start, due_date, amount_bob, " +
+        "service_subscriptions!inner(user_id, group_services!inner(group_id, name))",
+    )
     .eq("id", recordId)
     .maybeSingle<RecordRow>();
   if (error) {
@@ -115,7 +136,21 @@ async function loadRecordContext(
   const service = one(sub?.group_services);
   if (!data || !sub || !service) return { error: "Pago no encontrado." };
 
-  return { ctx: { id: data.id, groupId: service.group_id } };
+  return {
+    ctx: {
+      id: data.id,
+      groupId: service.group_id,
+      subscriberId: sub.user_id,
+      dueDate: data.due_date,
+      push: {
+        recordId: data.id,
+        groupId: service.group_id,
+        serviceName: service.name,
+        periodStart: data.period_start,
+        amountBob: Number(data.amount_bob),
+      },
+    },
+  };
 }
 
 // 1. Subscribe to a service. The database trigger creates the PENDING payment record.
@@ -291,6 +326,15 @@ export async function validatePaymentAction(
     };
   }
 
+  // Tell the member. A leader who approves their own payment needs no notification.
+  if (ctx.subscriberId !== user.id) {
+    const payload =
+      decision === "APPROVED"
+        ? buildPaymentApprovedPayload(ctx.push)
+        : buildPaymentRejectedPayload(ctx.push, rejectionReason);
+    after(() => sendPushToUser(ctx.subscriberId, payload));
+  }
+
   revalidateGroup(ctx.groupId);
   return { ok: true };
 }
@@ -326,6 +370,16 @@ export async function markReminderSentAction(
         "No se pudo registrar el recordatorio. Inténtalo de nuevo.",
       ),
     };
+  }
+
+  // Push a reminder to the member too (they may not have WhatsApp set up).
+  if (ctx.subscriberId !== user.id) {
+    const payload = buildPaymentReminderPayload(
+      ctx.push,
+      ctx.dueDate,
+      getLaPazDate(),
+    );
+    after(() => sendPushToUser(ctx.subscriberId, payload));
   }
 
   revalidateGroup(ctx.groupId);
