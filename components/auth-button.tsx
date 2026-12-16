@@ -10,11 +10,11 @@ export async function AuthButton() {
     <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-4 md:flex-none">
       <Link
         href="/dashboard/profile"
-        aria-label="Mi perfil"
         title={user.email}
         className="min-w-0 truncate underline-offset-4 hover:underline"
       >
         Hola, {user.email}
+        <span className="sr-only"> — Mi perfil</span>
       </Link>
       <LogoutButton />
     </div>
