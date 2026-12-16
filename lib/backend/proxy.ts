@@ -84,7 +84,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/auth");
 
   // The landing page and invite pages are public. Invites preview the group and send guests
-  // to login on join.
+  // to login on join. The landing page is for guests only: signed-in users go to the overview.
   const isPublicRoute = pathname === "/" || pathname.startsWith("/join/");
 
   let response = NextResponse.next({ request });
@@ -99,10 +99,12 @@ export async function updateSession(request: NextRequest) {
       response = NextResponse.redirect(url);
     } else if (
       user &&
-      isAuthRoute &&
-      !pathname.startsWith("/auth/callback") &&
-      !pathname.startsWith("/auth/update-password")
+      (pathname === "/" ||
+        (isAuthRoute &&
+          !pathname.startsWith("/auth/callback") &&
+          !pathname.startsWith("/auth/update-password")))
     ) {
+      // Signed-in users skip the login pages and the guest-only landing page.
       const url = request.nextUrl.clone();
       url.pathname = "/dashboard";
       url.search = "";

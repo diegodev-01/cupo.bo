@@ -71,7 +71,3 @@ export function isNavItemActive(
  */
 export const BOTTOM_TAB_BAR_PADDING_CLASS =
   "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0";
-
-/** Same space as a standalone block, for pages that only render the bar conditionally. */
-export const BOTTOM_TAB_BAR_SPACER_CLASS =
-  "h-[calc(4rem+env(safe-area-inset-bottom))] md:hidden";
