@@ -1,8 +1,17 @@
 import { ImageResponse } from "next/og";
+import {
+  BRAND_COLORS,
+  MARK_LAYERS,
+  MARK_STROKE_WIDTH,
+  MARK_VIEWBOX,
+} from "@/lib/brand/mark";
 
-// Brand colors from globals.css (light theme): --primary and --primary-foreground.
-const BACKGROUND = "#171717"; // hsl(0 0% 9%)
-const FOREGROUND = "#fafafa"; // hsl(0 0% 98%)
+/**
+ * Navy background and the pure teal/lime of the mark (lib/brand/mark.ts). The icon is always
+ * dark, so it uses the dark-surface colors.
+ */
+const BACKGROUND = BRAND_COLORS.navy;
+const COLORS = BRAND_COLORS.dark;
 
 /**
  * - any: rounded square on a transparent background (browser tab, install dialog).
@@ -11,15 +20,19 @@ const FOREGROUND = "#fafafa"; // hsl(0 0% 98%)
  */
 export type PwaIconVariant = "any" | "maskable" | "apple";
 
-const GLYPH_SCALE: Record<PwaIconVariant, number> = {
-  any: 0.8,
-  apple: 0.8,
-  // The safe zone is a circle of 80% of the icon. A "c" at 0.6 stays well inside it.
-  maskable: 0.6,
-};
+// Size of the 48 x 48 mark box as a fraction of the icon. The drawn mark is 46 x 34 units
+// inside that box.
+function markScale(size: number, variant: PwaIconVariant) {
+  // The safe zone is a circle of 80% of the icon. The mark's corners are 0.6 of the box from
+  // its center, so a box of 0.6 of the icon keeps them inside that circle (0.36 < 0.4).
+  if (variant === "maskable") return 0.6;
+  // Favicon sizes: use the space, a 2px stroke is what keeps the mark readable.
+  if (size <= 64) return 0.86;
+  return 0.72;
+}
 
 export function renderPwaIcon(size: number, variant: PwaIconVariant) {
-  const fontSize = Math.round(size * GLYPH_SCALE[variant]);
+  const markSize = Math.round(size * markScale(size, variant));
 
   return new ImageResponse(
     (
@@ -32,19 +45,24 @@ export function renderPwaIcon(size: number, variant: PwaIconVariant) {
           justifyContent: "center",
           background: BACKGROUND,
           borderRadius: variant === "any" ? Math.round(size * 0.22) : 0,
-          color: FOREGROUND,
-          fontSize,
-          fontWeight: 700,
-          lineHeight: 1,
         }}
       >
-        {/* A lowercase "c" has no ascender, so it sits low in a centered line box.
-            Centering applies half of this negative margin. */}
-        <span
-          style={{ display: "flex", marginTop: -Math.round(fontSize * 0.17) }}
+        <svg
+          width={markSize}
+          height={markSize}
+          viewBox={MARK_VIEWBOX}
+          fill="none"
+          strokeWidth={MARK_STROKE_WIDTH}
+          strokeLinecap="round"
         >
-          c
-        </span>
+          {MARK_LAYERS.map((layer) => (
+            <path
+              key={layer.key}
+              d={layer.d}
+              stroke={COLORS[layer.tone]}
+            />
+          ))}
+        </svg>
       </div>
     ),
     { width: size, height: size },

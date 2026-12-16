@@ -1,9 +1,10 @@
 import { renderPwaIcon } from "@/lib/pwa/icon-image";
 
-// Generates /icon/192 and /icon/512 (purpose "any" in app/manifest.ts). They are also emitted as
-// <link rel="icon"> tags. The maskable variant is a separate route handler so it is not.
+// Generates /icon/32 (tab favicon), /icon/192 and /icon/512 (purpose "any" in app/manifest.ts).
+// They are also emitted as <link rel="icon"> tags, next to app/favicon.ico. The maskable variant
+// is a separate route handler so it is not.
 export function generateImageMetadata() {
-  return [192, 512].map((size) => ({
+  return [32, 192, 512].map((size) => ({
     id: String(size),
     size: { width: size, height: size },
     contentType: "image/png",

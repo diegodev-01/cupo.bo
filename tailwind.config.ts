@@ -47,6 +47,15 @@ export default {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
+        // Brand palette (lib/brand/mark.ts). teal, lime and accent-text switch with the dark class.
+        brand: {
+          teal: "hsl(var(--brand-teal) / <alpha-value>)",
+          lime: "hsl(var(--brand-lime) / <alpha-value>)",
+          navy: "hsl(var(--brand-navy) / <alpha-value>)",
+          slate: "hsl(var(--brand-slate) / <alpha-value>)",
+          offwhite: "hsl(var(--brand-offwhite) / <alpha-value>)",
+          "accent-text": "hsl(var(--brand-accent-text) / <alpha-value>)",
+        },
         chart: {
           "1": "hsl(var(--chart-1))",
           "2": "hsl(var(--chart-2))",

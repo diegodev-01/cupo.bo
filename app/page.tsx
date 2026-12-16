@@ -9,12 +9,13 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import Link from "next/link";
 import { Suspense } from "react";
 import {
   GuestAuthActions,
   LandingAuthActions,
 } from "@/components/LandingAuthActions";
+import { Logo } from "@/components/Logo";
+import { LogoLink } from "@/components/LogoLink";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -75,24 +76,14 @@ const FEATURES: Step[] = [
   },
 ];
 
-function Wordmark() {
-  return (
-    <Link
-      href="/"
-      aria-label="Cupo.bo, inicio"
-      className="rounded-sm text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      Cupo<span className="text-muted-foreground">.bo</span>
-    </Link>
-  );
-}
-
 export default function Home() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-b-foreground/10">
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 py-2">
-          <Wordmark />
+          <LogoLink href="/" aria-label="cupo.bo, inicio">
+            <Logo size="md" />
+          </LogoLink>
           <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
             <Suspense fallback={<div className="h-8 w-44" aria-hidden />}>
               <LandingAuthActions size="sm" />
@@ -201,7 +192,7 @@ export default function Home() {
 
       <footer className="border-t border-t-foreground/10">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-2 px-5 py-8 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>© Cupo.bo</p>
+          <p>© cupo.bo</p>
           <p>
             Tipo de cambio: Banco Central de Bolivia vía cucu.bo, dato
             informativo.

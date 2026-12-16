@@ -1,3 +1,5 @@
+import { Logo } from "@/components/Logo";
+import { LogoLink } from "@/components/LogoLink";
 import { EnvVarWarning } from "@/components/env-var-warning";
 import { AuthButton } from "@/components/auth-button";
 import { BottomTabBar } from "@/components/nav/bottom-tab-bar";
@@ -8,7 +10,6 @@ import {
   BOTTOM_TAB_BAR_STYLE,
 } from "@/lib/navigation";
 import { cn, hasEnvVars } from "@/lib/utils";
-import Link from "next/link";
 import { Suspense } from "react";
 
 // Header and page content share the same max width and horizontal padding so their edges align.
@@ -35,9 +36,13 @@ export default function DashboardLayout({
               PAGE_WIDTH,
             )}
           >
-            <Link href="/dashboard" className="font-semibold shrink-0">
-              cupo.bo
-            </Link>
+            {/* Below sm the row also holds the email, install and logout buttons, so only the
+                mark shows. Hidden elements leave the accessibility tree: the link is named
+                "cupo.bo" at every width. */}
+            <LogoLink href="/dashboard">
+              <Logo variant="icon-only" size="sm" className="sm:hidden" />
+              <Logo size="sm" className="hidden sm:inline-flex" />
+            </LogoLink>
             {/* usePathname suspends on dynamic routes (cacheComponents), so keep it in Suspense. */}
             <Suspense>
               <MainNav className="hidden md:block" />

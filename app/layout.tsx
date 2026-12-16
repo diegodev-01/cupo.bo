@@ -10,20 +10,21 @@ import "./globals.css";
 
 const defaultUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
-const siteTitle = "Cupo.bo · Comparte suscripciones en grupo";
+const siteTitle = "cupo.bo · Comparte suscripciones en grupo";
 const siteDescription =
   "Organiza Netflix, Spotify, YouTube Premium y otros servicios en grupo. Paga tu parte en bolivianos con QR bancario, al tipo de cambio oficial del BCB.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),
+  applicationName: "cupo.bo",
   title: {
-    template: "%s · Cupo.bo",
+    template: "%s · cupo.bo",
     default: siteTitle,
   },
   description: siteDescription,
   openGraph: {
     type: "website",
-    siteName: "Cupo.bo",
+    siteName: "cupo.bo",
     locale: "es_BO",
     title: siteTitle,
     description: siteDescription,

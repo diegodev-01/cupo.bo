@@ -14,9 +14,10 @@ export const config = {
      * - favicon.ico (favicon file)
      * - images - .svg, .png, .jpg, .jpeg, .gif, .webp
      * - PWA files the browser fetches without cookies: sw.js, manifest.webmanifest and the
-     *   generated icon routes (icon/<size>, icon-maskable, apple-icon)
+     *   generated icon routes (icon/<size>, icon-maskable, apple-icon) and the social image routes
+     *   (opengraph-image, twitter-image) that crawlers fetch without cookies
      * Feel free to modify this pattern to include more paths.
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|sw\\.js$|manifest\\.webmanifest$|icon/|icon-maskable$|apple-icon$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|sw\\.js$|manifest\\.webmanifest$|icon/|icon-maskable$|apple-icon$|opengraph-image$|twitter-image$).*)",
   ],
 };

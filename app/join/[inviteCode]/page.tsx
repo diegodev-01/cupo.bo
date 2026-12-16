@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { AuthShell } from "@/components/AuthShell";
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -108,22 +110,31 @@ async function JoinCard({
   );
 }
 
+function JoinLoading() {
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-center gap-3 text-sm text-muted-foreground"
+    >
+      <Logo
+        variant="icon-only"
+        size="md"
+        decorative
+        className="motion-safe:animate-pulse"
+      />
+      <span>Cargando…</span>
+    </div>
+  );
+}
+
 export default function JoinPage(props: {
   params: Promise<{ inviteCode: string }>;
 }) {
   return (
-    <div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
-      <div className="w-full max-w-sm">
-        <Suspense
-          fallback={
-            <p role="status" className="text-sm text-muted-foreground">
-              Cargando...
-            </p>
-          }
-        >
-          <JoinCard {...props} />
-        </Suspense>
-      </div>
-    </div>
+    <AuthShell>
+      <Suspense fallback={<JoinLoading />}>
+        <JoinCard {...props} />
+      </Suspense>
+    </AuthShell>
   );
 }

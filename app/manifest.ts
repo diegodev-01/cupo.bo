@@ -10,8 +10,9 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     display: "standalone",
     lang: "es",
+    // Splash screen: brand navy (--brand-navy), the same background as the app icons.
+    background_color: "#0B132B",
     // Light theme --background (hsl(0 0% 100%)); the dark value is set in the viewport export.
-    background_color: "#ffffff",
     theme_color: "#ffffff",
     icons: [
       { src: "/icon/192", sizes: "192x192", type: "image/png", purpose: "any" },

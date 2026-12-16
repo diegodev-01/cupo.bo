@@ -31,6 +31,24 @@
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
+    /* Brand (lib/brand/mark.ts). Teal and lime are the darker shades here (>= 3:1 on white for
+       the mark); pure #00E5FF / #39FF14 are only ~1.5:1 on a light background.
+
+       Which token to use (all switch with the .dark class, so no `dark:` variants needed):
+       - brand-teal, brand-lime: graphics only (the logo mark strokes). Not for text: lime and
+         light teal are below 4.5:1 against the background.
+       - brand-accent-text: teal accent for text and focus rings (".bo" in the wordmark, the
+         logo link focus ring). 5.4:1 on white, 12:1 on the dark background.
+       - brand-navy, brand-slate, brand-offwhite: fixed brand surfaces (OG image, static SVGs).
+         They do not change with the theme; the app UI keeps using background/foreground.
+       The shadcn tokens (primary, accent, ring...) are intentionally not brand-colored. */
+    --brand-teal: 187.5 100% 34.5%; /* #009AB0 */
+    --brand-lime: 110.5 88.4% 33.7%; /* #22A20A */
+    --brand-navy: 225 59.3% 10.6%; /* #0B132B */
+    --brand-slate: 220 33.3% 10.6%; /* #121824 */
+    --brand-offwhite: 210 40% 98%; /* #F8FAFC */
+    /* Teal for text (the ".bo" in the wordmark): #0E7490, 5.4:1 on white. */
+    --brand-accent-text: 192.9 82.3% 31%;
   }
   .dark {
     --background: 0 0% 3.9%;
@@ -58,6 +76,13 @@
     --chart-3: 30 80% 55%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
+    /* Pure brand colors on dark backgrounds (12:1 and 14:1 on #0a0a0a). */
+    --brand-teal: 186.1 100% 50%; /* #00E5FF */
+    --brand-lime: 110.6 100% 53.9%; /* #39FF14 */
+    --brand-navy: 225 59.3% 10.6%; /* #0B132B */
+    --brand-slate: 220 33.3% 10.6%; /* #121824 */
+    --brand-offwhite: 210 40% 98%; /* #F8FAFC */
+    --brand-accent-text: 186.1 100% 50%;
   }
 }
 
