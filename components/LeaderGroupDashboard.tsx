@@ -2,9 +2,9 @@ import Link from "next/link";
 import { CollectionSummary } from "@/components/CollectionSummary";
 import { CopyInviteLink } from "@/components/CopyInviteLink";
 import { FocusRefresh } from "@/components/FocusRefresh";
+import { GroupHeader } from "@/components/GroupHeader";
 import { ReceiptReviewQueue } from "@/components/ReceiptReviewQueue";
 import { ServiceManager } from "@/components/ServiceManager";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -32,7 +32,7 @@ function Section({
   return (
     <section className="flex flex-col gap-4" aria-labelledby={id}>
       <div>
-        <h2 id={id} className="text-xl font-semibold">
+        <h2 id={id} className="text-lg font-semibold sm:text-xl">
           {title}
         </h2>
         {description && (
@@ -66,7 +66,7 @@ export async function LeaderGroupDashboard({
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudo cargar el grupo. Inténtalo de nuevo.
       </p>
     );
@@ -74,14 +74,10 @@ export async function LeaderGroupDashboard({
   const groupUrl = `${origin}/dashboard/groups/${groupId}`;
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8 md:gap-10">
       <FocusRefresh />
 
-      <header className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="break-words text-2xl font-bold">{groupName}</h1>
-          <Badge>Líder</Badge>
-        </div>
+      <GroupHeader groupName={groupName} role="LEADER">
         <Card className="max-w-2xl">
           <CardHeader>
             <CardTitle className="text-base">Enlace de invitación</CardTitle>
@@ -93,7 +89,7 @@ export async function LeaderGroupDashboard({
             <CopyInviteLink inviteCode={inviteCode} />
           </CardContent>
         </Card>
-      </header>
+      </GroupHeader>
 
       <Section
         id="collection"

@@ -2,6 +2,23 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 const GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3";
 
+/** Vertical rhythm between page sections; shared by the overview and its skeleton. */
+export const SECTION_STACK = "flex flex-col gap-8 md:gap-10";
+
+/** Overview stat cards. Shared with the skeleton so both lay out the same. */
+export const STAT_GRID =
+  "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]";
+
+/** Section title row: a title on the left and a "see all" link on the right. */
+function SectionHeaderSkeleton({ titleWidth = "w-44" }: { titleWidth?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <Skeleton className={`h-7 ${titleWidth}`} />
+      <Skeleton className="h-5 w-16" />
+    </div>
+  );
+}
+
 function CardSkeleton({ className = "h-32" }: { className?: string }) {
   return <Skeleton className={`${className} w-full rounded-xl`} />;
 }
@@ -34,7 +51,7 @@ export function DashboardSummarySkeleton() {
 export function RecentPaymentsSkeleton() {
   return (
     <div role="status" aria-label="Cargando pagos recientes" className="flex flex-col gap-4">
-      <Skeleton className="h-7 w-44" />
+      <SectionHeaderSkeleton />
       <CardSkeleton className="h-64" />
     </div>
   );
@@ -42,10 +59,10 @@ export function RecentPaymentsSkeleton() {
 
 export function DashboardOverviewSkeleton() {
   return (
-    <div role="status" aria-label="Cargando tu resumen" className="flex flex-col gap-10">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+    <div role="status" aria-label="Cargando tu resumen" className={SECTION_STACK}>
+      <div className={STAT_GRID}>
         {[0, 1, 2, 3].map((i) => (
-          <CardSkeleton key={i} className="h-24" />
+          <CardSkeleton key={i} className="h-28" />
         ))}
       </div>
       <div className="flex flex-col gap-4">
@@ -57,7 +74,7 @@ export function DashboardOverviewSkeleton() {
         </div>
       </div>
       <div className="flex flex-col gap-4">
-        <Skeleton className="h-7 w-44" />
+        <SectionHeaderSkeleton />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <CardSkeleton />
           <CardSkeleton />

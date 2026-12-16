@@ -63,7 +63,7 @@ function CatalogCard({ service }: { service: CatalogService }) {
             {full ? "Sin cupos" : pending ? "Uniéndome..." : "Unirme"}
           </Button>
         )}
-        <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+        <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       </CardContent>

@@ -182,7 +182,7 @@ export function CreateServiceForm({ groupId }: { groupId: string }) {
           PNG, JPG o WebP, hasta 5 MB.
         </p>
         {fileError && (
-          <p id="svc-qr-error" role="alert" className="text-sm text-red-500">
+          <p id="svc-qr-error" role="alert" className="text-sm text-red-600 dark:text-red-400">
             {fileError}
           </p>
         )}
@@ -250,7 +250,7 @@ export function CreateServiceForm({ groupId }: { groupId: string }) {
       </details>
 
       {error && (
-        <p role="alert" className="text-sm text-red-500">
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}

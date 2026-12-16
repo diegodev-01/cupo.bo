@@ -147,7 +147,7 @@ function RejectDialog({
               {reason.length}/{REJECTION_REASON_MAX}
             </p>
           </div>
-          <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+          <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
           <DialogFooter>
@@ -282,7 +282,7 @@ function QueueRow({ item, groupUrl }: { item: QueueItem; groupUrl: string }) {
         )}
       </div>
 
-      <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+      <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
         {error}
       </p>
     </li>

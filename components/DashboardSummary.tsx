@@ -22,7 +22,7 @@ export async function DashboardSummary() {
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudieron cargar tus grupos. Inténtalo de nuevo.
       </p>
     );

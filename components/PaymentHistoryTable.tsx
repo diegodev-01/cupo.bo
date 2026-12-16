@@ -45,7 +45,7 @@ function Filter({
   options: Option[];
 }) {
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 gap-1">
       <Label htmlFor={id} className="text-xs">
         {label}
       </Label>
@@ -177,9 +177,9 @@ export function PaymentHistoryTable({
             {visible.map((r) => (
               <li key={r.id} className="rounded-lg border p-3 text-sm">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-medium">{r.serviceName}</p>
-                    <p className="text-muted-foreground">
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{r.serviceName}</p>
+                    <p className="break-words text-muted-foreground">
                       {formatPeriodLabel(r.periodStart)}
                       {showMember && ` · ${r.memberName}`}
                     </p>

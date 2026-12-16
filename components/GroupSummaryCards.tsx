@@ -29,7 +29,7 @@ export function LeaderGroupCard({ group }: { group: DashboardGroup }) {
       <Card className="h-full transition-colors hover:bg-accent">
         <CardHeader className="space-y-2">
           <div className="flex items-start justify-between gap-2">
-            <CardTitle className="break-words text-lg">{group.groupName}</CardTitle>
+            <CardTitle className="min-w-0 break-words text-lg">{group.groupName}</CardTitle>
             <Badge
               variant={hasReviews ? "default" : "secondary"}
               className="shrink-0"
@@ -91,7 +91,7 @@ export function MemberGroupCard({ group }: { group: DashboardGroup }) {
       <Card className="h-full transition-colors hover:bg-accent">
         <CardHeader className="space-y-2">
           <div className="flex items-start justify-between gap-2">
-            <CardTitle className="break-words text-lg">{group.groupName}</CardTitle>
+            <CardTitle className="min-w-0 break-words text-lg">{group.groupName}</CardTitle>
             <Badge
               variant={upToDate ? "secondary" : "default"}
               className="shrink-0"

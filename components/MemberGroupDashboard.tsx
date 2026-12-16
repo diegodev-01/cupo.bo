@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { FocusRefresh } from "@/components/FocusRefresh";
+import { GroupHeader } from "@/components/GroupHeader";
 import { ServiceCatalog } from "@/components/ServiceCatalog";
 import { SubscriptionPaymentCard } from "@/components/SubscriptionPaymentCard";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { DataLoadError, loadMemberData } from "@/lib/billing/queries";
 import { formatRateDate } from "@/lib/fx/format";
@@ -23,7 +23,7 @@ function Section({
   return (
     <section className="flex flex-col gap-4" aria-labelledby={id}>
       <div>
-        <h2 id={id} className="text-xl font-semibold">
+        <h2 id={id} className="text-lg font-semibold sm:text-xl">
           {title}
         </h2>
         {description && (
@@ -54,7 +54,7 @@ export async function MemberGroupDashboard({
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudo cargar el grupo. Inténtalo de nuevo.
       </p>
     );
@@ -63,13 +63,10 @@ export async function MemberGroupDashboard({
   const rateDate = formatRateDate(data.rate.effectiveDate ?? data.rate.rateDate);
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8 md:gap-10">
       <FocusRefresh />
 
-      <header className="flex flex-wrap items-center gap-3">
-        <h1 className="break-words text-2xl font-bold">{groupName}</h1>
-        <Badge variant="secondary">Miembro</Badge>
-      </header>
+      <GroupHeader groupName={groupName} role="MEMBER" />
 
       <Section
         id="catalog"

@@ -80,7 +80,7 @@ export function ConfirmActionDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+        <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
         <DialogFooter>

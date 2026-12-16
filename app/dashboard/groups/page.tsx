@@ -16,7 +16,7 @@ import {
 
 export default function GroupsPage() {
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8 md:gap-10">
       <h1 className="text-2xl font-bold">Mis grupos</h1>
 
       <Suspense fallback={<FxRateBannerSkeleton />}>

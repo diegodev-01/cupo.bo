@@ -176,7 +176,7 @@ export function EditServiceForm({
           PNG, JPG o WebP, hasta 5 MB. Si no eliges un archivo se mantiene el QR actual.
         </p>
         {fileError && (
-          <p role="alert" className="text-sm text-red-500">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {fileError}
           </p>
         )}
@@ -197,7 +197,7 @@ export function EditServiceForm({
         )}
       </div>
 
-      <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+      <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
         {error}
       </p>
       <Button type="submit" disabled={pending}>

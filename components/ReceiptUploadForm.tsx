@@ -99,7 +99,7 @@ export function ReceiptUploadForm({
           />
         </div>
       )}
-      <p role="alert" aria-live="assertive" className="text-sm text-red-500">
+      <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
         {fileError ?? state?.error}
       </p>
       <Button type="submit" disabled={pending || !hasFile} className="w-fit">

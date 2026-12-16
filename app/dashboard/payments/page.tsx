@@ -90,7 +90,7 @@ async function PaymentHistoryContent({
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudo cargar el historial de pagos. Inténtalo de nuevo.
       </p>
     );
@@ -127,10 +127,10 @@ async function PaymentHistoryContent({
           className="flex flex-col gap-4"
           aria-labelledby={`payments-${group.id}`}
         >
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h2
               id={`payments-${group.id}`}
-              className="break-words text-xl font-semibold"
+              className="min-w-0 max-w-full break-words text-lg font-semibold sm:text-xl"
             >
               <Link
                 href={`/dashboard/groups/${group.id}`}
@@ -156,7 +156,7 @@ async function PaymentHistoryContent({
 
 export default function PaymentsPage(props: { searchParams: SearchParams }) {
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-8 md:gap-10">
       <h1 className="text-2xl font-bold">Historial de pagos</h1>
       <Suspense fallback={<PaymentHistorySkeleton />}>
         <PaymentHistoryContent searchParams={props.searchParams} />

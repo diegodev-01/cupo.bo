@@ -11,6 +11,9 @@ import { cn, hasEnvVars } from "@/lib/utils";
 import Link from "next/link";
 import { Suspense } from "react";
 
+// Header and page content share the same max width and horizontal padding so their edges align.
+const PAGE_WIDTH = "w-full max-w-5xl px-4 sm:px-6";
+
 export default function DashboardLayout({
   children,
 }: {
@@ -24,9 +27,14 @@ export default function DashboardLayout({
         BOTTOM_TAB_BAR_PADDING_CLASS,
       )}
     >
-      <div className="flex-1 w-full flex flex-col gap-10 items-center">
+      <div className="flex-1 w-full flex flex-col items-center">
         <header className="w-full flex justify-center border-b border-b-foreground/10 min-h-16">
-          <div className="w-full max-w-5xl flex flex-wrap justify-between items-center gap-x-3 gap-y-2 py-2 px-5 text-sm">
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 text-sm",
+              PAGE_WIDTH,
+            )}
+          >
             <Link href="/dashboard" className="font-semibold shrink-0">
               cupo.bo
             </Link>
@@ -43,7 +51,7 @@ export default function DashboardLayout({
             )}
           </div>
         </header>
-        <div className="flex-1 w-full max-w-5xl p-5">{children}</div>
+        <div className={cn("flex-1 py-6 md:py-10", PAGE_WIDTH)}>{children}</div>
         <footer className="w-full flex items-center justify-center border-t text-xs py-8">
           <ThemeSwitcher />
         </footer>

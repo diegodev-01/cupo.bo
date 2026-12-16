@@ -1,9 +1,14 @@
 import {
   ArrowRight,
+  Banknote,
+  CircleAlert,
   ClipboardCheck,
+  Clock,
   Plus,
   Receipt,
+  Users,
   Wallet,
+  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -12,7 +17,7 @@ import {
   MemberGroupCard,
 } from "@/components/GroupSummaryCards";
 import { PaymentStatusBadge } from "@/components/PaymentStatusBadge";
-import { RecentPaymentsSkeleton } from "@/components/skeletons";
+import { RecentPaymentsSkeleton, STAT_GRID } from "@/components/skeletons";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -42,8 +47,11 @@ const RECENT_PAYMENTS_LIMIT = 5;
 /** Quick actions of one kind (review / pay) per page, so the row stays short. */
 const ACTIONS_PER_KIND = 3;
 
+const SECTION_TITLE = "text-lg font-semibold sm:text-xl";
+/** Title on the left, "see all" link on the right, sharing one text baseline. */
+const SECTION_HEADER = "flex items-baseline justify-between gap-4";
 const SECTION_LINK =
-  "rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "shrink-0 rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function sum(groups: DashboardGroup[], pick: (g: DashboardGroup) => number) {
   return groups.reduce((total, g) => total + pick(g), 0);
@@ -64,7 +72,13 @@ function bySnapshotPriority(a: DashboardGroup, b: DashboardGroup) {
 // Stat cards
 // ---------------------------------------------------------------------------
 
-type Stat = { key: string; label: string; value: string; caption: string };
+type Stat = {
+  key: string;
+  label: string;
+  value: string;
+  caption: string;
+  Icon: LucideIcon;
+};
 
 function StatCards({
   led,
@@ -84,6 +98,7 @@ function StatCards({
       label: "Grupos",
       value: String(led.length + joined.length),
       caption: roles.join(" · "),
+      Icon: Users,
     },
   ];
 
@@ -94,18 +109,21 @@ function StatCards({
         label: "Comprobantes por revisar",
         value: String(sum(led, (g) => g.pendingReviews)),
         caption: "Esperan tu decisión",
+        Icon: ClipboardCheck,
       },
       {
         key: "collected",
         label: "Cobrado este periodo",
         value: formatBob(sum(led, (g) => g.collectedBob)),
         caption: `de ${formatBob(sum(led, (g) => g.expectedBob))}`,
+        Icon: Banknote,
       },
       {
         key: "unpaid",
         label: "Pagos sin pagar",
         value: String(sum(led, (g) => g.unpaidCount)),
         caption: "Pendientes o rechazados",
+        Icon: CircleAlert,
       },
     );
   }
@@ -118,19 +136,28 @@ function StatCards({
       label: "Mis pagos pendientes",
       value: String(myPending),
       caption: "De este periodo",
+      Icon: Clock,
     });
   }
 
   return (
     <section aria-label="Resumen">
-      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {stats.map((s) => (
-          <Card key={s.key} className="flex min-w-0 flex-col gap-1 p-4">
-            <dt className="text-sm text-muted-foreground">{s.label}</dt>
-            <dd className="break-words text-2xl font-bold tabular-nums">
-              {s.value}
+      {/* Auto-fit from lg so 5 cards share one row. Below that, an odd last card spans the row
+          on mobile (2 columns) instead of sitting alone. */}
+      <dl className={STAT_GRID}>
+        {stats.map(({ key, label, value, caption, Icon }) => (
+          <Card
+            key={key}
+            className="flex min-w-0 flex-col gap-1 p-4 max-sm:last:odd:col-span-2"
+          >
+            <dt className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span className="min-w-0">{label}</span>
+              <Icon aria-hidden className="size-4 shrink-0" />
+            </dt>
+            <dd className="break-words text-2xl font-semibold tabular-nums">
+              {value}
             </dd>
-            <dd className="text-xs text-muted-foreground">{s.caption}</dd>
+            <dd className="text-xs text-muted-foreground">{caption}</dd>
           </Card>
         ))}
       </dl>
@@ -158,6 +185,24 @@ function QuickActions({
     .sort((a, b) => b.myPendingCount - a.myPendingCount)
     .slice(0, ACTIONS_PER_KIND);
 
+  // The first action is the most urgent (reviews before own payments): only it is primary.
+  const actions = [
+    ...review.map((g) => ({
+      key: `review-${g.groupId}`,
+      href: `${GROUPS_PATH}/${g.groupId}`,
+      Icon: ClipboardCheck,
+      label: "Revisar comprobantes",
+      groupName: g.groupName,
+    })),
+    ...pay.map((g) => ({
+      key: `pay-${g.groupId}`,
+      href: `${GROUPS_PATH}/${g.groupId}`,
+      Icon: Wallet,
+      label: "Pagar mis cuotas",
+      groupName: g.groupName,
+    })),
+  ];
+
   const linkClass = (primary: boolean) =>
     cn(
       buttonVariants({ variant: primary ? "default" : "outline" }),
@@ -169,34 +214,17 @@ function QuickActions({
       aria-labelledby="quick-actions-title"
       className="flex flex-col gap-4"
     >
-      <h2 id="quick-actions-title" className="text-xl font-semibold">
+      <h2 id="quick-actions-title" className={SECTION_TITLE}>
         Acciones rápidas
       </h2>
       <ul className="flex flex-wrap gap-2">
-        {review.map((g) => (
-          <li key={`review-${g.groupId}`} className="max-w-full">
-            <Link
-              href={`${GROUPS_PATH}/${g.groupId}`}
-              className={linkClass(true)}
-            >
-              <ClipboardCheck aria-hidden />
+        {actions.map(({ key, href, Icon, label, groupName }, index) => (
+          <li key={key} className="max-w-full">
+            <Link href={href} className={linkClass(index === 0)}>
+              <Icon aria-hidden />
               <span className="truncate">
-                Revisar comprobantes
-                <span className="font-normal opacity-80"> · {g.groupName}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-        {pay.map((g) => (
-          <li key={`pay-${g.groupId}`} className="max-w-full">
-            <Link
-              href={`${GROUPS_PATH}/${g.groupId}`}
-              className={linkClass(true)}
-            >
-              <Wallet aria-hidden />
-              <span className="truncate">
-                Pagar mis cuotas
-                <span className="font-normal opacity-80"> · {g.groupName}</span>
+                {label}
+                <span className="font-normal opacity-80"> · {groupName}</span>
               </span>
             </Link>
           </li>
@@ -230,8 +258,8 @@ function GroupsSnapshot({ groups }: { groups: DashboardGroup[] }) {
       aria-labelledby="active-groups-title"
       className="flex flex-col gap-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="active-groups-title" className="text-xl font-semibold">
+      <div className={SECTION_HEADER}>
+        <h2 id="active-groups-title" className={SECTION_TITLE}>
           Mis grupos activos
         </h2>
         <Link href={GROUPS_PATH} className={SECTION_LINK}>
@@ -266,7 +294,7 @@ async function RecentPayments() {
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudieron cargar los pagos recientes. Inténtalo de nuevo.
       </p>
     );
@@ -277,8 +305,8 @@ async function RecentPayments() {
       aria-labelledby="recent-payments-title"
       className="flex flex-col gap-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="recent-payments-title" className="text-xl font-semibold">
+      <div className={SECTION_HEADER}>
+        <h2 id="recent-payments-title" className={SECTION_TITLE}>
           Pagos recientes
         </h2>
         <Link href={PAYMENTS_PATH} className={SECTION_LINK}>
@@ -372,7 +400,7 @@ export async function DashboardOverview() {
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
-      <p role="alert" className="text-sm text-red-500">
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
         No se pudo cargar tu resumen. Inténtalo de nuevo.
       </p>
     );

@@ -3,7 +3,7 @@ import { GROUPS_HREF } from "@/lib/navigation";
 
 export default function GroupNotFound() {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2">
       <BackLink href={GROUPS_HREF} label="Mis grupos" />
       <div role="alert" className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold">Grupo no encontrado</h1>
