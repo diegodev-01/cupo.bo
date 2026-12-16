@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import { ThemeProvider } from "next-themes";
+import { AppToaster } from "@/components/app-toaster";
 import { BackendAuthBootstrap } from "@/components/BackendAuthBootstrap";
 import "./globals.css";
 
@@ -60,6 +61,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <BackendAuthBootstrap />
+          <AppToaster />
           {children}
         </ThemeProvider>
       </body>
