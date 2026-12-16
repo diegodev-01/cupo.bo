@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { ArchivedGroupBanner } from "@/components/ArchivedGroupBanner";
 import { CollectionSummary } from "@/components/CollectionSummary";
 import { CopyInviteLink } from "@/components/CopyInviteLink";
 import { FocusRefresh } from "@/components/FocusRefresh";
 import { GroupHeader } from "@/components/GroupHeader";
+import { GroupOptionsMenu } from "@/components/GroupOptionsMenu";
 import { ReceiptReviewQueue } from "@/components/ReceiptReviewQueue";
 import { ServiceManager } from "@/components/ServiceManager";
 import { buttonVariants } from "@/components/ui/button";
@@ -49,10 +51,16 @@ export async function LeaderGroupDashboard({
   groupId,
   groupName,
   inviteCode,
+  isOwner,
+  archived,
 }: {
   groupId: string;
   groupName: string;
   inviteCode: string;
+  /** The viewer created the group (groups.owner_id): only they can delete it for good. */
+  isOwner: boolean;
+  /** The group is archived: read-only apart from reviewing the payments already in flight. */
+  archived: boolean;
 }) {
   const db = await createClient();
   // Request-time work starts after the cookies are read, so "today" is safe to compute.
@@ -78,18 +86,39 @@ export async function LeaderGroupDashboard({
     <div className="flex flex-col gap-8 md:gap-10">
       <FocusRefresh />
 
-      <GroupHeader groupName={groupName} role="LEADER">
-        <Card className="max-w-2xl">
-          <CardHeader>
-            <CardTitle className="text-base">Enlace de invitación</CardTitle>
-            <CardDescription>
-              Comparte este enlace para que otros se unan como miembros.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <CopyInviteLink inviteCode={inviteCode} />
-          </CardContent>
-        </Card>
+      <GroupHeader
+        groupName={groupName}
+        role="LEADER"
+        archived={archived}
+        actions={
+          archived ? undefined : (
+            <GroupOptionsMenu
+              groupId={groupId}
+              groupName={groupName}
+              isOwner={isOwner}
+            />
+          )
+        }
+      >
+        {archived ? (
+          <ArchivedGroupBanner
+            groupId={groupId}
+            groupName={groupName}
+            isOwner={isOwner}
+          />
+        ) : (
+          <Card className="max-w-2xl">
+            <CardHeader>
+              <CardTitle className="text-base">Enlace de invitación</CardTitle>
+              <CardDescription>
+                Comparte este enlace para que otros se unan como miembros.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <CopyInviteLink inviteCode={inviteCode} />
+            </CardContent>
+          </Card>
+        )}
       </GroupHeader>
 
       <Section
@@ -123,8 +152,20 @@ export async function LeaderGroupDashboard({
         </Link>
       </Section>
 
-      <Section id="services" title="Servicios">
-        <ServiceManager groupId={groupId} services={data.services} />
+      <Section
+        id="services"
+        title="Servicios"
+        description={
+          archived
+            ? "El grupo está archivado: los servicios solo se pueden consultar."
+            : undefined
+        }
+      >
+        <ServiceManager
+          groupId={groupId}
+          services={data.services}
+          archived={archived}
+        />
       </Section>
     </div>
   );

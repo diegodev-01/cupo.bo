@@ -12,7 +12,13 @@ import { requireUser } from "@/lib/auth";
 import { GROUPS_HREF } from "@/lib/navigation";
 import { isUuid } from "@/lib/validation";
 
-type Group = { id: string; name: string; invite_code: string };
+type Group = {
+  id: string;
+  name: string;
+  invite_code: string;
+  owner_id: string;
+  archived_at: string | null;
+};
 
 // Resolves the caller's role in the group, then streams the matching dashboard.
 async function GroupView({ params }: { params: Promise<{ groupId: string }> }) {
@@ -27,7 +33,7 @@ async function GroupView({ params }: { params: Promise<{ groupId: string }> }) {
   ] = await Promise.all([
     db
       .from("groups")
-      .select("id, name, invite_code")
+      .select("id, name, invite_code, owner_id, archived_at")
       .eq("id", groupId)
       .maybeSingle<Group>(),
     db
@@ -61,6 +67,8 @@ async function GroupView({ params }: { params: Promise<{ groupId: string }> }) {
           groupId={group.id}
           groupName={group.name}
           inviteCode={group.invite_code}
+          isOwner={group.owner_id === user.id}
+          archived={group.archived_at !== null}
         />
       </Suspense>
     );

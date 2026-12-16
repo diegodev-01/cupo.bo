@@ -8,6 +8,7 @@ import {
   useTransition,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button, type ButtonProps } from "@/components/ui/button";
@@ -33,11 +34,12 @@ import { notifyResult } from "@/lib/notify";
  *
  * `onConfirm` may return an ActionState, or belong to a Server Action that calls redirect(). In
  * the second case Next.js performs the navigation itself and the call resolves with `undefined`:
- * the dialog then stays locked until the new page replaces it, and shows no toast (the target
- * page shows the flash toast the action queued).
+ * the dialog is left as it is (it stays locked while the navigation is in progress, until the new
+ * page replaces it) and shows no toast: the target page shows the flash toast the action queued.
  *
  * It is uncontrolled when it has a `triggerLabel`. For a trigger that lives elsewhere (a menu
- * item), omit `triggerLabel` and control it with `open` and `onOpenChange`.
+ * item), omit `triggerLabel` and control it with `open` and `onOpenChange`; `returnFocusRef`
+ * then says where the focus goes when the dialog closes.
  */
 export function TypedConfirmDialog({
   triggerLabel,
@@ -47,6 +49,7 @@ export function TypedConfirmDialog({
   disabled,
   open: controlledOpen,
   onOpenChange,
+  returnFocusRef,
   title,
   description,
   consequences,
@@ -62,6 +65,7 @@ export function TypedConfirmDialog({
   disabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   title: string;
   description: ReactNode;
   /** What will be erased: the items of the list in the warning block. */
@@ -151,6 +155,11 @@ export function TypedConfirmDialog({
           // The safe choice gets the focus, not the input or the destructive button.
           event.preventDefault();
           cancelRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return;
+          event.preventDefault();
+          returnFocusRef.current.focus();
         }}
         onEscapeKeyDown={(event) => {
           if (pending) event.preventDefault();

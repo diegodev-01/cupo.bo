@@ -1,6 +1,8 @@
+import { ChevronDown } from "lucide-react";
 import { redirect } from "next/navigation";
 import { createClient, getUser } from "@/lib/backend/server";
 import {
+  ArchivedGroupCard,
   LeaderGroupCard,
   MemberGroupCard,
 } from "@/components/GroupSummaryCards";
@@ -17,8 +19,9 @@ export async function DashboardSummary() {
   const db = await createClient();
 
   let groups: DashboardGroup[];
+  let archived: DashboardGroup[];
   try {
-    groups = (await loadDashboardGroups(db)).active;
+    ({ active: groups, archived } = await loadDashboardGroups(db));
   } catch (error) {
     if (!(error instanceof DataLoadError)) throw error;
     return (
@@ -72,6 +75,28 @@ export async function DashboardSummary() {
           </ul>
         )}
       </section>
+
+      {archived.length > 0 && (
+        <details className="group">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md text-lg font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <ChevronDown
+              aria-hidden="true"
+              className="size-5 shrink-0 transition-transform group-open:rotate-180"
+            />
+            Archivados ({archived.length})
+          </summary>
+          <p className="mt-4 text-sm text-muted-foreground">
+            Los miembros no ven estos grupos. Ábrelos para restaurarlos o eliminarlos.
+          </p>
+          <ul className={`${GRID} mt-4`}>
+            {archived.map((g) => (
+              <li key={g.groupId}>
+                <ArchivedGroupCard group={g} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   );
 }

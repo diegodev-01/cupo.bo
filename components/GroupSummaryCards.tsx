@@ -111,3 +111,24 @@ export function MemberGroupCard({ group }: { group: DashboardGroup }) {
     </Link>
   );
 }
+
+/** Compact card of an archived group the caller leads: restore and delete live on its page. */
+export function ArchivedGroupCard({ group }: { group: DashboardGroup }) {
+  return (
+    <Link href={`/dashboard/groups/${group.groupId}`} className={CARD_LINK}>
+      <Card className="h-full transition-colors hover:bg-accent">
+        <CardHeader className="space-y-2 p-4">
+          <div className="flex items-start justify-between gap-2">
+            <CardTitle className="min-w-0 break-words text-base">{group.groupName}</CardTitle>
+            <Badge variant="outline" className="shrink-0">
+              Archivado
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {servicesLabel(group.servicesCount)}
+          </p>
+        </CardHeader>
+      </Card>
+    </Link>
+  );
+}

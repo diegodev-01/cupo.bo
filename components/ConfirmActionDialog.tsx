@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition, type ReactNode, type RefObject } from "react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,12 +18,20 @@ import type { ToastKey } from "@/lib/toast-messages";
 /**
  * A button that asks for confirmation in a Dialog before running a Server Action. The
  * action result is announced in the dialog and as a toast; it closes on success.
+ *
+ * It is uncontrolled when it has a `triggerLabel`. For a trigger that lives elsewhere (a menu
+ * item), omit `triggerLabel` and control it with `open` and `onOpenChange`; `returnFocusRef`
+ * then says where the focus goes when the dialog closes.
  */
 export function ConfirmActionDialog({
   triggerLabel,
   triggerVariant = "outline",
   triggerSize = "sm",
+  triggerClassName,
   disabled,
+  open: controlledOpen,
+  onOpenChange,
+  returnFocusRef,
   title,
   description,
   confirmLabel,
@@ -31,10 +39,14 @@ export function ConfirmActionDialog({
   toastKey,
   onConfirm,
 }: {
-  triggerLabel: ReactNode;
+  triggerLabel?: ReactNode;
   triggerVariant?: ButtonProps["variant"];
   triggerSize?: ButtonProps["size"];
+  triggerClassName?: string;
   disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   title: string;
   description: ReactNode;
   confirmLabel: string;
@@ -42,7 +54,12 @@ export function ConfirmActionDialog({
   toastKey: ToastKey;
   onConfirm: () => Promise<ActionState>;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -65,17 +82,26 @@ export function ConfirmActionDialog({
         if (!next) setError(null);
       }}
     >
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          variant={triggerVariant}
-          size={triggerSize}
-          disabled={disabled}
-        >
-          {triggerLabel}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
+      {triggerLabel !== undefined && (
+        <DialogTrigger asChild>
+          <Button
+            type="button"
+            variant={triggerVariant}
+            size={triggerSize}
+            className={triggerClassName}
+            disabled={disabled}
+          >
+            {triggerLabel}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return;
+          event.preventDefault();
+          returnFocusRef.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

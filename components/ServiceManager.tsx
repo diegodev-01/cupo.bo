@@ -52,7 +52,13 @@ function FormDialog({
   );
 }
 
-function ServiceCard({ service }: { service: ManagedService }) {
+function ServiceCard({
+  service,
+  archived,
+}: {
+  service: ManagedService;
+  archived: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -121,17 +127,19 @@ function ServiceCard({ service }: { service: ManagedService }) {
             </div>
           </dl>
 
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={`active-${service.id}`}
-              checked={service.isActive}
-              disabled={pending}
-              onCheckedChange={(v) => toggleActive(v === true)}
-            />
-            <Label htmlFor={`active-${service.id}`}>
-              Servicio activo (acepta suscriptores y genera cobros)
-            </Label>
-          </div>
+          {!archived && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id={`active-${service.id}`}
+                checked={service.isActive}
+                disabled={pending}
+                onCheckedChange={(v) => toggleActive(v === true)}
+              />
+              <Label htmlFor={`active-${service.id}`}>
+                Servicio activo (acepta suscriptores y genera cobros)
+              </Label>
+            </div>
+          )}
 
           {service.qrUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -149,38 +157,40 @@ function ServiceCard({ service }: { service: ManagedService }) {
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            <FormDialog
-              trigger={
-                <Button type="button" variant="outline" size="sm">
-                  <Pencil aria-hidden="true" />
-                  Editar
-                </Button>
-              }
-              title={`Editar ${service.name}`}
-              description="Los cambios de precio aplican solo a los cobros futuros."
-            >
-              {(close) => <EditServiceForm service={service} onDone={close} />}
-            </FormDialog>
-            <FormDialog
-              trigger={
-                <Button type="button" variant="outline" size="sm">
-                  <KeyRound aria-hidden="true" />
-                  Credenciales
-                </Button>
-              }
-              title={`Credenciales de ${service.name}`}
-              description="Se guardan sin cifrar y solo las ven los miembros con el pago del periodo aprobado."
-            >
-              {(close) => (
-                <CredentialsForm
-                  serviceId={service.id}
-                  initial={service.credentials}
-                  onDone={close}
-                />
-              )}
-            </FormDialog>
-          </div>
+          {!archived && (
+            <div className="flex flex-wrap gap-2">
+              <FormDialog
+                trigger={
+                  <Button type="button" variant="outline" size="sm">
+                    <Pencil aria-hidden="true" />
+                    Editar
+                  </Button>
+                }
+                title={`Editar ${service.name}`}
+                description="Los cambios de precio aplican solo a los cobros futuros."
+              >
+                {(close) => <EditServiceForm service={service} onDone={close} />}
+              </FormDialog>
+              <FormDialog
+                trigger={
+                  <Button type="button" variant="outline" size="sm">
+                    <KeyRound aria-hidden="true" />
+                    Credenciales
+                  </Button>
+                }
+                title={`Credenciales de ${service.name}`}
+                description="Se guardan sin cifrar y solo las ven los miembros con el pago del periodo aprobado."
+              >
+                {(close) => (
+                  <CredentialsForm
+                    serviceId={service.id}
+                    initial={service.credentials}
+                    onDone={close}
+                  />
+                )}
+              </FormDialog>
+            </div>
+          )}
           <p role="alert" aria-live="assertive" className="text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
@@ -194,38 +204,44 @@ function ServiceCard({ service }: { service: ManagedService }) {
 export function ServiceManager({
   groupId,
   services,
+  archived,
 }: {
   groupId: string;
   services: ManagedService[];
+  /** The group is archived: services can be read, not changed, added or deleted. */
+  archived: boolean;
 }) {
   return (
     <div className="flex flex-col gap-4">
       {services.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          Aún no hay servicios en este grupo. Agrega el primero para empezar a
-          cobrar.
+          {archived
+            ? "Este grupo no tiene servicios."
+            : "Aún no hay servicios en este grupo. Agrega el primero para empezar a cobrar."}
         </p>
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {services.map((s) => (
             <li key={s.id}>
-              <ServiceCard service={s} />
+              <ServiceCard service={s} archived={archived} />
             </li>
           ))}
         </ul>
       )}
-      <FormDialog
-        trigger={
-          <Button type="button" className="w-fit">
-            <Plus aria-hidden="true" />
-            Agregar servicio
-          </Button>
-        }
-        title="Agregar servicio"
-        description="Define el precio por cupo, los cupos y el día de cobro."
-      >
-        {() => <CreateServiceForm groupId={groupId} />}
-      </FormDialog>
+      {!archived && (
+        <FormDialog
+          trigger={
+            <Button type="button" className="w-fit">
+              <Plus aria-hidden="true" />
+              Agregar servicio
+            </Button>
+          }
+          title="Agregar servicio"
+          description="Define el precio por cupo, los cupos y el día de cobro."
+        >
+          {() => <CreateServiceForm groupId={groupId} />}
+        </FormDialog>
+      )}
     </div>
   );
 }
